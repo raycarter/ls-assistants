@@ -325,6 +325,26 @@ describe('App', () => {
     }
   });
 
+  it('shows each chat session’s selected system prompt in a compact secondary line', async () => {
+    const first = state.activeSessionId();
+    const prompt = state.prompts()[0];
+    const firstButton = sessionButton(first);
+    const emptyLabel = element('span:last-child', firstButton);
+    expect(emptyLabel.textContent?.trim()).toBe('No system prompt');
+    expect(emptyLabel.classList.contains('text-xs')).toBe(true);
+    expect(emptyLabel.classList.contains('text-gray-400')).toBe(true);
+    expect(emptyLabel.classList.contains('truncate')).toBe(true);
+    await click(promptButton(prompt.id));
+    expect(emptyLabel.textContent?.trim()).toBe(`Prompt: ${prompt.title}`);
+    expect(emptyLabel.title).toBe(prompt.title);
+    await clickButton('New session', element('aside'));
+    const second = state.activeSessionId();
+    expect(sessionButton(second).textContent).toContain('No system prompt');
+    expect(sessionButton(first).textContent).toContain(`Prompt: ${prompt.title}`);
+    await click(sessionButton(first));
+    expect(state.activeSessionId()).toBe(first);
+  });
+
   describe('storage hydration and memory-only UI', () => {
     const importedPrompt: SystemPrompt = {
       id: 'synthetic-imported-prompt',
@@ -1109,6 +1129,8 @@ describe('App', () => {
       );
       expect(state.activeSession().prompt).toBe(snapshot);
       expect(state.activeSession().prompt).toEqual(original);
+      expect(sessionButton(lockedId).textContent).toContain(`Prompt: ${original.title}`);
+      expect(sessionButton(unlockedId).textContent).toContain('Prompt: Edited catalogue title');
       expect(element('dialog [role="status"]').textContent).toContain(original.title);
       expect(element('p[title]', promptSection()).textContent).toContain(
         `Locked: ${original.title}`,
@@ -1123,6 +1145,8 @@ describe('App', () => {
       expect(element('dialog [role="status"]').textContent).toContain(original.title);
       expect(root().querySelector('dialog input[type="radio"]:checked')).toBeNull();
       expect(state.sessions().find((session) => session.id === unlockedId)?.prompt).toBeNull();
+      expect(sessionButton(lockedId).textContent).toContain(`Prompt: ${original.title}`);
+      expect(sessionButton(unlockedId).textContent).toContain('No system prompt');
 
       await clickButton('Close settings', dialog);
       await click(sessionButton(unlockedId));

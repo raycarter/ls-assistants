@@ -46,12 +46,15 @@
             >
               <button
                 type="button"
-                class="min-w-0 flex-1 rounded-lg px-2 py-3 text-left text-sm hover:bg-gray-700"
+                class="min-w-0 flex-1 rounded-lg px-2 py-2 text-left text-sm hover:bg-gray-700"
                 [attr.aria-current]="session.id === state.activeSessionId() ? 'true' : null"
                 [title]="session.title"
                 (click)="selectSession(session.id)"
               >
                 <span class="block truncate">{{ session.title }}</span>
+                <span class="block truncate text-xs text-gray-400" [title]="session.prompt?.title ?? 'No system prompt'">
+                  {{ session.prompt ? 'Prompt: ' + session.prompt.title : 'No system prompt' }}
+                </span>
               </button>
               <button
                 type="button"
