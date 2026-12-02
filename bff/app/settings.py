@@ -9,6 +9,29 @@ from app.tools.web_search import _normalize_base_url
 
 BFF_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
+DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+
+def _normalize_https_base_url(value: object, *, default: str, env_name: str) -> object:
+    if not isinstance(value, str):
+        return value
+    value = value.strip() or default
+    url = urlsplit(value)
+    if (
+        url.scheme != "https"
+        or not url.hostname
+        or url.username is not None
+        or url.password is not None
+        or url.query
+        or url.fragment
+        or not url.path
+    ):
+        raise ValueError(
+            f"{env_name} must be an HTTPS base URL with a path, without "
+            "credentials, query or fragment"
+        )
+    _ = url.port
+    return f"https://{url.netloc}{url.path}".rstrip("/")
 
 
 class Settings(BaseSettings):
@@ -19,7 +42,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    llm_provider: Literal["azure", "ark"] = "azure"
+    llm_provider: Literal["azure", "ark", "openai"] = "azure"
     azure_openai_endpoint: str | None = None
     available_models: Annotated[tuple[str, ...], NoDecode]
     default_model: str | None = None
@@ -28,6 +51,8 @@ class Settings(BaseSettings):
     azure_client_secret: SecretStr | None = None
     ark_base_url: str = DEFAULT_ARK_BASE_URL
     ark_api_key: SecretStr | None = None
+    openai_base_url: str = DEFAULT_OPENAI_BASE_URL
+    openai_api_key: SecretStr | None = None
     searxng_url: str | None = None
     request_timeout_seconds: float = Field(default=120, gt=0, le=3600, allow_inf_nan=False)
     provider_timeout_seconds: float = Field(default=60, gt=0, le=3600, allow_inf_nan=False)
@@ -65,25 +90,16 @@ class Settings(BaseSettings):
     @field_validator("ark_base_url", mode="before")
     @classmethod
     def validate_ark_base_url(cls, value: object) -> object:
-        if not isinstance(value, str):
-            return value
-        value = value.strip() or DEFAULT_ARK_BASE_URL
-        url = urlsplit(value)
-        if (
-            url.scheme != "https"
-            or not url.hostname
-            or url.username is not None
-            or url.password is not None
-            or url.query
-            or url.fragment
-            or not url.path
-        ):
-            raise ValueError(
-                "ARK_BASE_URL must be an HTTPS base URL with a path, without "
-                "credentials, query or fragment"
-            )
-        _ = url.port
-        return f"https://{url.netloc}{url.path}".rstrip("/")
+        return _normalize_https_base_url(
+            value, default=DEFAULT_ARK_BASE_URL, env_name="ARK_BASE_URL"
+        )
+
+    @field_validator("openai_base_url", mode="before")
+    @classmethod
+    def validate_openai_base_url(cls, value: object) -> object:
+        return _normalize_https_base_url(
+            value, default=DEFAULT_OPENAI_BASE_URL, env_name="OPENAI_BASE_URL"
+        )
 
     @field_validator("available_models", mode="before")
     @classmethod
@@ -106,7 +122,7 @@ class Settings(BaseSettings):
     def trim_optional(cls, value: object) -> object:
         return (value.strip() or None) if isinstance(value, str) else value
 
-    @field_validator("azure_client_secret", "ark_api_key", mode="before")
+    @field_validator("azure_client_secret", "ark_api_key", "openai_api_key", mode="before")
     @classmethod
     def empty_secret(cls, value: object) -> object:
         raw = value.get_secret_value() if isinstance(value, SecretStr) else value
@@ -129,6 +145,9 @@ class Settings(BaseSettings):
         if self.llm_provider == "ark":
             if self.ark_api_key is None:
                 raise ValueError("ARK_API_KEY is required when LLM_PROVIDER is ark")
+        elif self.llm_provider == "openai":
+            if self.openai_api_key is None:
+                raise ValueError("OPENAI_API_KEY is required when LLM_PROVIDER is openai")
         else:
             if self.azure_openai_endpoint is None:
                 raise ValueError("AZURE_OPENAI_ENDPOINT is required when LLM_PROVIDER is azure")
@@ -146,9 +165,11 @@ class Settings(BaseSettings):
         return self
 
     @property
-    def openai_base_url(self) -> str:
+    def llm_base_url(self) -> str:
         if self.llm_provider == "ark":
             return f"{self.ark_base_url}/"
+        if self.llm_provider == "openai":
+            return f"{self.openai_base_url}/"
         if self.azure_openai_endpoint is None:
             raise ValueError("AZURE_OPENAI_ENDPOINT is not configured")
         return f"{self.azure_openai_endpoint}/openai/v1/"

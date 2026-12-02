@@ -12,6 +12,7 @@ from azure.identity.aio import (
     ClientSecretCredential,
     get_bearer_token_provider,
 )
+from pydantic import SecretStr
 
 from app.settings import Settings
 
@@ -112,13 +113,18 @@ class ManagedCliCredential:
             await self._credential.close()
 
 
+def _static_credential(api_key: SecretStr | None, env_name: str) -> StaticApiKeyCredential:
+    if api_key is None:
+        raise ValueError(f"{env_name} is required for the selected provider")
+    return StaticApiKeyCredential(api_key.get_secret_value())
+
+
 def create_credential(settings: Settings) -> AsyncTokenCredential:
     """Select exactly one credential; failures never change the selected mechanism."""
     if settings.llm_provider == "ark":
-        api_key = settings.ark_api_key
-        if api_key is None:
-            raise ValueError("ARK_API_KEY is required for the ark provider")
-        return StaticApiKeyCredential(api_key.get_secret_value())
+        return _static_credential(settings.ark_api_key, "ARK_API_KEY")
+    if settings.llm_provider == "openai":
+        return _static_credential(settings.openai_api_key, "OPENAI_API_KEY")
     if settings.azure_client_secret is not None:
         return ClientSecretCredential(
             tenant_id=settings.azure_tenant_id,

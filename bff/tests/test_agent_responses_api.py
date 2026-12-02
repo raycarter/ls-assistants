@@ -214,7 +214,7 @@ async def test_lazy_startup_shared_bearer_chat_and_ordered_shutdown(
         wired.http_factory.assert_called_once_with(timeout=13)
         sdk_args = wired.sdk_factory.call_args.kwargs
         assert sdk_args["max_retries"] == 0 and sdk_args["timeout"] == 13
-        assert sdk_args["base_url"] == wired.settings.openai_base_url
+        assert sdk_args["base_url"] == wired.settings.llm_base_url
         assert owner.planner.transport.bearer_provider is sdk_args["api_key"]
         assert await sdk_args["api_key"]() == TOKEN
         assert await owner.planner.transport.bearer_provider() == TOKEN
@@ -263,7 +263,7 @@ async def test_plan_revision_exact_wire_private_retention_and_approval(wired):
             )
             canonical = build_request(context, 1234)
             assert request.content == canonical.body_bytes
-            assert str(request.url) == wired.settings.openai_base_url + "responses"
+            assert str(request.url) == wired.settings.llm_base_url + "responses"
             assert request.method == "POST"
             assert request.headers["authorization"] == "Bearer " + TOKEN
             assert request.headers["content-type"] == "application/json"

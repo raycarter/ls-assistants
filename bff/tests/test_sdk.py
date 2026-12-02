@@ -64,7 +64,7 @@ async def test_real_sdk_with_mock_http_transport_and_async_bearer_provider(
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http_client,
         AsyncOpenAI(
-            base_url=settings.openai_base_url,
+            base_url=settings.llm_base_url,
             api_key=create_bearer_provider(credential),
             http_client=http_client,
             max_retries=0,
@@ -88,12 +88,38 @@ async def test_real_sdk_with_mock_http_transport_and_async_bearer_provider(
     credential.get_token.assert_awaited_once()
 
 
-async def test_ark_static_api_key_wire_contract(settings_factory, chat_request):
-    settings = settings_factory(
-        llm_provider="ark",
-        ark_api_key="fake-ark-key",
-        ark_base_url="https://ark.example.com/api/v3/",
-    )
+@pytest.mark.parametrize(
+    "provider,key_field,key,base_field,base_url,expected_url",
+    [
+        (
+            "ark",
+            "ark_api_key",
+            "fake-ark-key",
+            "ark_base_url",
+            "https://ark.example.com/api/v3/",
+            "https://ark.example.com/api/v3/responses",
+        ),
+        (
+            "openai",
+            "openai_api_key",
+            "fake-openai-key",
+            "openai_base_url",
+            "https://openai.example.com/v1/",
+            "https://openai.example.com/v1/responses",
+        ),
+    ],
+)
+async def test_api_key_provider_wire_contract(
+    settings_factory,
+    chat_request,
+    provider,
+    key_field,
+    key,
+    base_field,
+    base_url,
+    expected_url,
+):
+    settings = settings_factory(llm_provider=provider, **{key_field: key, base_field: base_url})
     received = []
     wire = WireStream()
 
@@ -101,12 +127,12 @@ async def test_ark_static_api_key_wire_contract(settings_factory, chat_request):
         received.append(request)
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=wire)
 
-    provider = create_bearer_provider(create_credential(settings))
+    provider_credential = create_bearer_provider(create_credential(settings))
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http_client,
         AsyncOpenAI(
-            base_url=settings.openai_base_url,
-            api_key=provider,
+            base_url=settings.llm_base_url,
+            api_key=provider_credential,
             http_client=http_client,
             max_retries=0,
         ) as client,
@@ -115,8 +141,8 @@ async def test_ark_static_api_key_wire_contract(settings_factory, chat_request):
     assert [event.event for event in events] == ["start", "delta", "done"]
     assert len(received) == 1
     request = received[0]
-    assert str(request.url) == "https://ark.example.com/api/v3/responses"
-    assert request.headers["authorization"] == "Bearer fake-ark-key"
+    assert str(request.url) == expected_url
+    assert request.headers["authorization"] == "Bearer " + key
     assert json.loads(request.content)["model"] == chat_request.model
     assert wire.closed
 
@@ -235,7 +261,7 @@ async def test_real_sdk_http_error_is_sanitized_and_not_retried(settings_factory
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http_client,
         AsyncOpenAI(
-            base_url=settings.openai_base_url,
+            base_url=settings.llm_base_url,
             api_key="fake-token",
             http_client=http_client,
             max_retries=0,
@@ -270,7 +296,7 @@ async def test_real_sdk_terminal_event_shapes(settings_factory, chat_request, st
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http_client,
         AsyncOpenAI(
-            base_url=settings.openai_base_url,
+            base_url=settings.llm_base_url,
             api_key="fake-token",
             http_client=http_client,
             max_retries=0,
@@ -301,7 +327,7 @@ async def test_sdk_stream_error_envelope_is_sanitized_and_terminal(settings_fact
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http_client,
         AsyncOpenAI(
-            base_url=settings.openai_base_url,
+            base_url=settings.llm_base_url,
             api_key="fake-token",
             http_client=http_client,
             max_retries=0,
@@ -340,7 +366,7 @@ async def test_sdk_read_failure_closes_transport_without_retry(
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http_client,
         AsyncOpenAI(
-            base_url=settings.openai_base_url,
+            base_url=settings.llm_base_url,
             api_key="fake-token",
             http_client=http_client,
             max_retries=0,

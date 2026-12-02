@@ -46,6 +46,7 @@ def test_provider_defaults_to_azure_and_normalizes(settings_factory):
     assert settings_factory(llm_provider="").llm_provider == "azure"
     assert settings_factory(llm_provider=" AZURE ").llm_provider == "azure"
     assert settings_factory(llm_provider=" Ark ", ark_api_key="fake").llm_provider == "ark"
+    assert settings_factory(llm_provider=" OpenAI ", openai_api_key="fake").llm_provider == "openai"
     with pytest.raises(ValidationError):
         settings_factory(llm_provider="unknown")
 
@@ -65,7 +66,7 @@ def test_ark_provider_does_not_require_azure_endpoint():
         available_models="doubao-seed-2-1-pro-260915",
     )
     assert settings.azure_openai_endpoint is None
-    assert settings.openai_base_url == "https://ark.cn-beijing.volces.com/api/v3/"
+    assert settings.llm_base_url == "https://ark.cn-beijing.volces.com/api/v3/"
     assert isinstance(settings.ark_api_key, SecretStr)
     assert "fake-ark-key" not in repr(settings)
     assert "fake-ark-key" not in settings.model_dump_json()
@@ -78,7 +79,7 @@ def test_ark_base_url_normalization(settings_factory):
         ark_base_url=" https://ark.example.com/api/v3/ ",
     )
     assert settings.ark_base_url == "https://ark.example.com/api/v3"
-    assert settings.openai_base_url == "https://ark.example.com/api/v3/"
+    assert settings.llm_base_url == "https://ark.example.com/api/v3/"
 
 
 def test_blank_ark_base_url_uses_configured_default(settings_factory):
@@ -111,6 +112,58 @@ def test_invalid_ark_base_url_port(settings_factory):
         )
 
 
+def test_openai_provider_requires_api_key(settings_factory):
+    with pytest.raises(ValidationError, match="OPENAI_API_KEY"):
+        settings_factory(llm_provider="openai")
+    with pytest.raises(ValidationError, match="OPENAI_API_KEY"):
+        settings_factory(llm_provider="openai", openai_api_key=" ")
+
+
+def test_openai_provider_does_not_require_azure_endpoint():
+    settings = Settings(
+        _env_file=None,
+        llm_provider="openai",
+        openai_api_key="fake-openai-key",
+        available_models="gpt-5",
+    )
+    assert settings.azure_openai_endpoint is None
+    assert settings.llm_base_url == "https://api.openai.com/v1/"
+    assert isinstance(settings.openai_api_key, SecretStr)
+    assert "fake-openai-key" not in repr(settings)
+    assert "fake-openai-key" not in settings.model_dump_json()
+
+
+def test_openai_base_url_normalization(settings_factory):
+    settings = settings_factory(
+        llm_provider="openai",
+        openai_api_key="fake",
+        openai_base_url=" https://openai.example.com/v1/ ",
+    )
+    assert settings.openai_base_url == "https://openai.example.com/v1"
+    assert settings.llm_base_url == "https://openai.example.com/v1/"
+
+
+def test_blank_openai_base_url_uses_configured_default(settings_factory):
+    settings = settings_factory(llm_provider="openai", openai_api_key="fake", openai_base_url=" ")
+    assert settings.openai_base_url == "https://api.openai.com/v1"
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://openai.example.com/v1",
+        "https:///missing-host/v1",
+        "https://openai.example.com",
+        "https://openai.example.com/v1?key=secret",
+        "https://openai.example.com/v1#fragment",
+        "https://secret@openai.example.com/v1",
+    ],
+)
+def test_invalid_openai_base_urls(settings_factory, base_url):
+    with pytest.raises(ValidationError, match="OPENAI_BASE_URL"):
+        settings_factory(llm_provider="openai", openai_api_key="fake", openai_base_url=base_url)
+
+
 def test_explicit_default_must_be_allowlisted(settings_factory):
     assert settings_factory(default_model=" deployment-b ").default_model == "deployment-b"
     assert settings_factory(default_model=" ").default_model == "deployment-a"
@@ -121,7 +174,7 @@ def test_explicit_default_must_be_allowlisted(settings_factory):
 @pytest.mark.parametrize("path", ["", "/", "/openai/v1", "/openai/v1/"])
 def test_endpoint_normalization(settings_factory, path):
     settings = settings_factory(azure_openai_endpoint=f"https://example.openai.azure.com{path}")
-    assert settings.openai_base_url == "https://example.openai.azure.com/openai/v1/"
+    assert settings.llm_base_url == "https://example.openai.azure.com/openai/v1/"
 
 
 @pytest.mark.parametrize(

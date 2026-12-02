@@ -39,7 +39,7 @@ def create_app(
             stack.push_async_callback(credential.close)
             bearer_provider = create_bearer_provider(credential)
             client = client_factory(
-                base_url=configuration.openai_base_url,
+                base_url=configuration.llm_base_url,
                 api_key=bearer_provider,
                 timeout=configuration.provider_timeout_seconds,
                 max_retries=0,
@@ -68,19 +68,19 @@ def create_app(
                     files=build_file_policy(),
                     read_assessor=build_read_assessor(
                         agent_client,
-                        configuration.openai_base_url,
+                        configuration.llm_base_url,
                         bearer_provider,
                         configuration.max_output_tokens,
                     ),
                     planner=build_recorded_planner(
                         agent_client,
-                        configuration.openai_base_url,
+                        configuration.llm_base_url,
                         bearer_provider,
                         configuration.max_output_tokens,
                     ),
                     synthesizer=build_recorded_synthesizer(
                         agent_client,
-                        configuration.openai_base_url,
+                        configuration.llm_base_url,
                         bearer_provider,
                         configuration.max_output_tokens,
                     ),

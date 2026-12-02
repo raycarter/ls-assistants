@@ -46,8 +46,27 @@ async def test_models_health_and_lifespan_do_not_infer_or_fetch_tokens(app_facto
     credential.close.assert_awaited_once()
 
 
-async def test_ark_lifespan_uses_static_key_and_ark_base_url(settings_factory, mock_client):
-    settings = settings_factory(llm_provider="ark", ark_api_key="fake-ark-key")
+@pytest.mark.parametrize(
+    "provider,key_field,key,expected_base_url",
+    [
+        (
+            "ark",
+            "ark_api_key",
+            "fake-ark-key",
+            "https://ark.cn-beijing.volces.com/api/v3/",
+        ),
+        (
+            "openai",
+            "openai_api_key",
+            "fake-openai-key",
+            "https://api.openai.com/v1/",
+        ),
+    ],
+)
+async def test_api_key_lifespan_uses_static_key_and_provider_base_url(
+    settings_factory, mock_client, provider, key_field, key, expected_base_url
+):
+    settings = settings_factory(llm_provider=provider, **{key_field: key})
     client_factory = Mock(return_value=mock_client)
     owner = SimpleNamespace(start=AsyncMock(), close=AsyncMock())
     app = create_app(
@@ -57,8 +76,8 @@ async def test_ark_lifespan_uses_static_key_and_ark_base_url(settings_factory, m
     )
     async with app.router.lifespan_context(app):
         arguments = client_factory.call_args.kwargs
-        assert arguments["base_url"] == "https://ark.cn-beijing.volces.com/api/v3/"
-        assert await arguments["api_key"]() == "fake-ark-key"
+        assert arguments["base_url"] == expected_base_url
+        assert await arguments["api_key"]() == key
     mock_client.close.assert_awaited_once()
     owner.close.assert_awaited_once()
 

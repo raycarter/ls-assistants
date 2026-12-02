@@ -276,15 +276,17 @@ startup. `.env.example` contains placeholders only.
 
 | Variable                   | Default               | Meaning                                                                                                                                                                    |
 | -------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LLM_PROVIDER`             | `azure`               | `azure` (Entra ID token) or `ark` (Volcano Engine API key). Blank or unset means `azure`; other values fail startup.                                                        |
+| `LLM_PROVIDER`             | `azure`               | `azure` (Entra ID token), `ark` or `openai` (API key). Blank or unset means `azure`; other values fail startup.                                                            |
 | `AZURE_OPENAI_ENDPOINT`    | Required for `azure`  | HTTPS Azure resource URL, e.g. `https://your-resource.openai.azure.com`. A URL already ending in `/openai/v1/` is also accepted and normalized.                            |
-| `AVAILABLE_MODELS`         | Required              | CSV of model names, in display order; trimmed, deduplicated, empty entries removed. Azure deployment names or Ark model IDs. At least one nonempty entry is required.       |
+| `AVAILABLE_MODELS`         | Required              | CSV of model names, in display order; trimmed, deduplicated, empty entries removed. Azure deployment names or provider model IDs. At least one nonempty entry is required.  |
 | `DEFAULT_MODEL`            | First available model | Optional; must belong to `AVAILABLE_MODELS`. Blank selects the first model.                                                                                                |
 | `AZURE_TENANT_ID`          | Unset                 | Service-principal tenant ID.                                                                                                                                               |
 | `AZURE_CLIENT_ID`          | Unset                 | Service-principal client ID.                                                                                                                                               |
 | `AZURE_CLIENT_SECRET`      | Unset                 | Service-principal secret, represented internally as `SecretStr`.                                                                                                           |
 | `ARK_API_KEY`              | Required for `ark`    | Volcano Engine API key, represented internally as `SecretStr`. Sent as `Authorization: Bearer <key>`.                                                                     |
 | `ARK_BASE_URL`             | Beijing endpoint      | HTTPS base URL for Ark, default `https://ark.cn-beijing.volces.com/api/v3`; `/responses` is appended.                                                                      |
+| `OPENAI_API_KEY`           | Required for `openai` | OpenAI API key, represented internally as `SecretStr`. Sent as `Authorization: Bearer <key>`.                                                                              |
+| `OPENAI_BASE_URL`          | OpenAI endpoint       | HTTPS base URL for OpenAI, default `https://api.openai.com/v1`; `/responses` is appended.                                                                                  |
 | `SEARXNG_URL`              | Unset                 | Optional SearXNG base URL enabling Agent search; private HTTP is allowed. Enable JSON format on the instance.                                                              |
 | `REQUEST_TIMEOUT_SECONDS`  | `120`                 | One fixed deadline for title generation, token acquisition waits, opening attempts, retry delays, provider stream reads and ASGI response sends. Positive, at most `3600`. |
 | `PROVIDER_TIMEOUT_SECONDS` | `60`                  | OpenAI HTTP timeout per transport operation, including stream-read inactivity. Positive, at most `3600`; the whole-operation deadline still applies.                       |
@@ -296,6 +298,7 @@ startup. `.env.example` contains placeholders only.
 Credential selection is explicit:
 
 - `LLM_PROVIDER=ark`: the static `ARK_API_KEY` credential; no Entra ID or CLI call.
+- `LLM_PROVIDER=openai`: the static `OPENAI_API_KEY` credential; no Entra ID or CLI call.
 - `LLM_PROVIDER=azure` with all three SPN values present: async `ClientSecretCredential`.
 - `LLM_PROVIDER=azure` with all three absent or blank: async `AzureCliCredential`, using an existing CLI session.
 - `LLM_PROVIDER=azure` with a partial SPN configuration: startup configuration error.
@@ -310,6 +313,9 @@ No API-version query parameter or API key is required.
 For Ark, `Ark` uses the configured `ARK_BASE_URL` and the model ID as `model`. The key
 is a static bearer token, so no token acquisition, caching or refresh occurs; both the
 SDK client and the Agent Responses transport send `Authorization: Bearer <ARK_API_KEY>`.
+
+For OpenAI, the configured `OPENAI_BASE_URL` and model ID are used. The key is likewise a
+static bearer token sent as `Authorization: Bearer <OPENAI_API_KEY>`.
 
 Credentials, the Chat OpenAI client and the dedicated Agent HTTP client are created
 in FastAPI lifespan and closed on shutdown. Token acquisition and default Agent
