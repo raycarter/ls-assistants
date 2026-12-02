@@ -37,6 +37,30 @@ def test_absent_spn_uses_cli(monkeypatch, settings_factory):
     spn.assert_not_called()
 
 
+def test_ark_provider_uses_static_api_key_without_entra(monkeypatch, settings_factory):
+    spn = Mock()
+    cli = Mock()
+    monkeypatch.setattr(auth, "ClientSecretCredential", spn)
+    monkeypatch.setattr(auth, "AzureCliCredential", cli)
+    credential = auth.create_credential(
+        settings_factory(llm_provider="ark", ark_api_key="fake-ark-key")
+    )
+    assert isinstance(credential, auth.StaticApiKeyCredential)
+    assert isinstance(credential, AsyncTokenCredential)
+    spn.assert_not_called()
+    cli.assert_not_called()
+
+
+async def test_ark_bearer_provider_returns_static_api_key(settings_factory):
+    settings = settings_factory(llm_provider="ark", ark_api_key="fake-ark-key")
+    credential = auth.create_credential(settings)
+    provider = auth.create_bearer_provider(credential)
+    assert await provider() == "fake-ark-key"
+    await credential.close()
+    with pytest.raises(RuntimeError):
+        await credential.get_token()
+
+
 def test_spn_constructor_failure_never_falls_back(monkeypatch, settings_factory):
     spn = Mock(side_effect=ValueError("fake constructor failure"))
     cli = Mock()

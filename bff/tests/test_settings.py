@@ -35,12 +35,80 @@ def test_nonempty_model_list_required(settings_factory, models):
 
 
 def test_required_settings():
-    with pytest.raises(ValidationError) as failure:
+    with pytest.raises(ValidationError, match="AVAILABLE_MODELS|available_models"):
         Settings(_env_file=None)
-    assert {error["loc"][0] for error in failure.value.errors()} == {
-        "azure_openai_endpoint",
-        "available_models",
-    }
+    with pytest.raises(ValidationError, match="AZURE_OPENAI_ENDPOINT"):
+        Settings(_env_file=None, available_models="deployment-a")
+
+
+def test_provider_defaults_to_azure_and_normalizes(settings_factory):
+    assert settings_factory().llm_provider == "azure"
+    assert settings_factory(llm_provider="").llm_provider == "azure"
+    assert settings_factory(llm_provider=" AZURE ").llm_provider == "azure"
+    assert settings_factory(llm_provider=" Ark ", ark_api_key="fake").llm_provider == "ark"
+    with pytest.raises(ValidationError):
+        settings_factory(llm_provider="unknown")
+
+
+def test_ark_provider_requires_api_key(settings_factory):
+    with pytest.raises(ValidationError, match="ARK_API_KEY"):
+        settings_factory(llm_provider="ark")
+    with pytest.raises(ValidationError, match="ARK_API_KEY"):
+        settings_factory(llm_provider="ark", ark_api_key=" ")
+
+
+def test_ark_provider_does_not_require_azure_endpoint():
+    settings = Settings(
+        _env_file=None,
+        llm_provider="ark",
+        ark_api_key="fake-ark-key",
+        available_models="doubao-seed-2-1-pro-260915",
+    )
+    assert settings.azure_openai_endpoint is None
+    assert settings.openai_base_url == "https://ark.cn-beijing.volces.com/api/v3/"
+    assert isinstance(settings.ark_api_key, SecretStr)
+    assert "fake-ark-key" not in repr(settings)
+    assert "fake-ark-key" not in settings.model_dump_json()
+
+
+def test_ark_base_url_normalization(settings_factory):
+    settings = settings_factory(
+        llm_provider="ark",
+        ark_api_key="fake",
+        ark_base_url=" https://ark.example.com/api/v3/ ",
+    )
+    assert settings.ark_base_url == "https://ark.example.com/api/v3"
+    assert settings.openai_base_url == "https://ark.example.com/api/v3/"
+
+
+def test_blank_ark_base_url_uses_configured_default(settings_factory):
+    settings = settings_factory(llm_provider="ark", ark_api_key="fake", ark_base_url=" ")
+    assert settings.ark_base_url == "https://ark.cn-beijing.volces.com/api/v3"
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://ark.example.com/api/v3",
+        "https:///missing-host/api/v3",
+        "https://ark.example.com",
+        "https://ark.example.com/api/v3?key=secret",
+        "https://ark.example.com/api/v3#fragment",
+        "https://secret@ark.example.com/api/v3",
+    ],
+)
+def test_invalid_ark_base_urls(settings_factory, base_url):
+    with pytest.raises(ValidationError, match="ARK_BASE_URL"):
+        settings_factory(llm_provider="ark", ark_api_key="fake", ark_base_url=base_url)
+
+
+def test_invalid_ark_base_url_port(settings_factory):
+    with pytest.raises(ValidationError, match="Port"):
+        settings_factory(
+            llm_provider="ark",
+            ark_api_key="fake",
+            ark_base_url="https://ark.example.com:invalid/api/v3",
+        )
 
 
 def test_explicit_default_must_be_allowlisted(settings_factory):

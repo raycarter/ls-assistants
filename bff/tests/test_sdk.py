@@ -8,7 +8,7 @@ import pytest
 from azure.core.credentials import AccessToken
 from openai import AsyncOpenAI
 
-from app.auth import create_bearer_provider
+from app.auth import create_bearer_provider, create_credential
 from app.main import create_app
 from app.responses import ChatService
 from tests.test_api import decode_frames
@@ -86,6 +86,39 @@ async def test_real_sdk_with_mock_http_transport_and_async_bearer_provider(
     assert "previous_response_id" not in body
     assert wire.closed
     credential.get_token.assert_awaited_once()
+
+
+async def test_ark_static_api_key_wire_contract(settings_factory, chat_request):
+    settings = settings_factory(
+        llm_provider="ark",
+        ark_api_key="fake-ark-key",
+        ark_base_url="https://ark.example.com/api/v3/",
+    )
+    received = []
+    wire = WireStream()
+
+    def handle(request):
+        received.append(request)
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=wire)
+
+    provider = create_bearer_provider(create_credential(settings))
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http_client,
+        AsyncOpenAI(
+            base_url=settings.openai_base_url,
+            api_key=provider,
+            http_client=http_client,
+            max_retries=0,
+        ) as client,
+    ):
+        events = [event async for event in ChatService(client, settings).events(chat_request)]
+    assert [event.event for event in events] == ["start", "delta", "done"]
+    assert len(received) == 1
+    request = received[0]
+    assert str(request.url) == "https://ark.example.com/api/v3/responses"
+    assert request.headers["authorization"] == "Bearer fake-ark-key"
+    assert json.loads(request.content)["model"] == chat_request.model
+    assert wire.closed
 
 
 @pytest.mark.parametrize("title_result", ["completed", "empty", "refusal", "incomplete", "error"])

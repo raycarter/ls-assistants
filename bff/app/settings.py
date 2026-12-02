@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from app.tools.web_search import _normalize_base_url
 
 BFF_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
 
 
 class Settings(BaseSettings):
@@ -18,12 +19,15 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    azure_openai_endpoint: str
+    llm_provider: Literal["azure", "ark"] = "azure"
+    azure_openai_endpoint: str | None = None
     available_models: Annotated[tuple[str, ...], NoDecode]
     default_model: str | None = None
     azure_tenant_id: str | None = None
     azure_client_id: str | None = None
     azure_client_secret: SecretStr | None = None
+    ark_base_url: str = DEFAULT_ARK_BASE_URL
+    ark_api_key: SecretStr | None = None
     searxng_url: str | None = None
     request_timeout_seconds: float = Field(default=120, gt=0, le=3600, allow_inf_nan=False)
     provider_timeout_seconds: float = Field(default=60, gt=0, le=3600, allow_inf_nan=False)
@@ -32,9 +36,16 @@ class Settings(BaseSettings):
     max_retries: int = Field(default=2, ge=0, le=5)
     retry_delay_seconds: float = Field(default=0.5, ge=0, le=10, allow_inf_nan=False)
 
+    @field_validator("llm_provider", mode="before")
+    @classmethod
+    def normalize_provider(cls, value: object) -> object:
+        return value.strip().lower() or "azure" if isinstance(value, str) else value
+
     @field_validator("azure_openai_endpoint")
     @classmethod
-    def validate_endpoint(cls, value: str) -> str:
+    def validate_endpoint(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.strip()
         url = urlsplit(value)
         if (
@@ -50,6 +61,29 @@ class Settings(BaseSettings):
         # Validate malformed ports without retaining credentials or arbitrary paths.
         _ = url.port
         return f"https://{url.netloc}"
+
+    @field_validator("ark_base_url", mode="before")
+    @classmethod
+    def validate_ark_base_url(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        value = value.strip() or DEFAULT_ARK_BASE_URL
+        url = urlsplit(value)
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or url.query
+            or url.fragment
+            or not url.path
+        ):
+            raise ValueError(
+                "ARK_BASE_URL must be an HTTPS base URL with a path, without "
+                "credentials, query or fragment"
+            )
+        _ = url.port
+        return f"https://{url.netloc}{url.path}".rstrip("/")
 
     @field_validator("available_models", mode="before")
     @classmethod
@@ -72,7 +106,7 @@ class Settings(BaseSettings):
     def trim_optional(cls, value: object) -> object:
         return (value.strip() or None) if isinstance(value, str) else value
 
-    @field_validator("azure_client_secret", mode="before")
+    @field_validator("azure_client_secret", "ark_api_key", mode="before")
     @classmethod
     def empty_secret(cls, value: object) -> object:
         raw = value.get_secret_value() if isinstance(value, SecretStr) else value
@@ -92,13 +126,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_configuration(self) -> Self:
-        credentials = (self.azure_tenant_id, self.azure_client_id, self.azure_client_secret)
-        if any(value is not None for value in credentials) and not all(
-            value is not None for value in credentials
-        ):
-            raise ValueError(
-                "Set all of AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, or none"
-            )
+        if self.llm_provider == "ark":
+            if self.ark_api_key is None:
+                raise ValueError("ARK_API_KEY is required when LLM_PROVIDER is ark")
+        else:
+            if self.azure_openai_endpoint is None:
+                raise ValueError("AZURE_OPENAI_ENDPOINT is required when LLM_PROVIDER is azure")
+            credentials = (self.azure_tenant_id, self.azure_client_id, self.azure_client_secret)
+            if any(value is not None for value in credentials) and not all(
+                value is not None for value in credentials
+            ):
+                raise ValueError(
+                    "Set all of AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, or none"
+                )
         if self.default_model is None:
             self.default_model = self.available_models[0]
         elif self.default_model not in self.available_models:
@@ -107,4 +147,8 @@ class Settings(BaseSettings):
 
     @property
     def openai_base_url(self) -> str:
+        if self.llm_provider == "ark":
+            return f"{self.ark_base_url}/"
+        if self.azure_openai_endpoint is None:
+            raise ValueError("AZURE_OPENAI_ENDPOINT is not configured")
         return f"{self.azure_openai_endpoint}/openai/v1/"

@@ -17,7 +17,40 @@ from app.settings import Settings
 
 TOKEN_SCOPE = "https://ai.azure.com/.default"
 CLI_PROCESS_TIMEOUT_SECONDS = 10
+# The bearer provider only reads AccessToken.token, so this never triggers a refresh.
+STATIC_TOKEN_EXPIRES_ON = 2**62
 BearerProvider = Callable[[], Awaitable[str]]
+
+
+class StaticApiKeyCredential:
+    """Present a static API key through the async token-credential interface.
+
+    Both the OpenAI SDK and the Responses transport send ``Authorization: Bearer <value>``,
+    so the key itself is returned as the token. Nothing refreshes or expires it.
+    """
+
+    def __init__(self, api_key: str) -> None:
+        self._api_key = api_key
+        self._closed = False
+
+    async def get_token(self, *scopes: str, **kwargs: Any) -> AccessToken:
+        if self._closed:
+            raise RuntimeError("Credential is closed")
+        return AccessToken(self._api_key, STATIC_TOKEN_EXPIRES_ON)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None = None,
+        exc_value: BaseException | None = None,
+        traceback: TracebackType | None = None,
+    ) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        self._closed = True
 
 
 async def _await_token(task: asyncio.Task[AccessToken]) -> AccessToken:
@@ -81,6 +114,11 @@ class ManagedCliCredential:
 
 def create_credential(settings: Settings) -> AsyncTokenCredential:
     """Select exactly one credential; failures never change the selected mechanism."""
+    if settings.llm_provider == "ark":
+        api_key = settings.ark_api_key
+        if api_key is None:
+            raise ValueError("ARK_API_KEY is required for the ark provider")
+        return StaticApiKeyCredential(api_key.get_secret_value())
     if settings.azure_client_secret is not None:
         return ClientSecretCredential(
             tenant_id=settings.azure_tenant_id,
