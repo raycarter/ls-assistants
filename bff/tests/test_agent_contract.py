@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from urllib.parse import parse_qs
 from uuid import UUID
 
 import httpx
@@ -32,6 +33,7 @@ from app.agent_views import EventV2
 from app.main import create_app
 from app.sessions import SessionStore
 from app.tools import FetchDocument, WebFetcher
+from app.tools.web_search import SearXNGSearch
 
 FIXTURE = Path(__file__).resolve().parents[2] / "ui/src/app/agent-contract.fixture.json"
 BASE = "/api/agent/sessions"
@@ -227,7 +229,30 @@ def contract_setup(tmp_path, monkeypatch, settings_factory, mock_client):
                 "published_date": None,
             },
         ]
-        searcher = SimpleNamespace(search=AsyncMock(return_value=hits)) if searched else None
+        search_requests = []
+
+        def search_response(request):
+            search_requests.append(request)
+            return httpx.Response(
+                200,
+                json={
+                    "query": "  public evidence 🌱  ",
+                    "results": [
+                        {
+                            "title": hit["title"],
+                            "url": hit["url"],
+                            "content": hit["snippet"],
+                            "publishedDate": hit["published_date"],
+                        }
+                        for hit in hits
+                    ]
+                    + [{"title": "Omitted", "url": "https://example.org/omitted"}],
+                    "unresponsive_engines": [["synthetic", "unavailable"]],
+                },
+            )
+
+        search_client = httpx.AsyncClient(transport=httpx.MockTransport(search_response))
+        searcher = SearXNGSearch("https://search.example/", search_client) if searched else None
         synthesis_requests = []
 
         def synthesis_request(context):
@@ -312,12 +337,14 @@ def contract_setup(tmp_path, monkeypatch, settings_factory, mock_client):
                         transport=transport,
                         decode=decode,
                         searcher=searcher,
+                        search_requests=search_requests,
                         hits=hits,
                         synthesis_requests=synthesis_requests,
                         synthesis_transport=synthesis_transport,
                     )
                 finally:
                     release.set()
+                    await search_client.aclose()
         mock_client.responses.create.assert_not_awaited()
 
     return opened
@@ -786,7 +813,7 @@ async def generate_contract(opened):
             {"action": "runs", "content": "Find public evidence"},
         )
         streams.append(planning)
-        setup.searcher.search.assert_not_awaited()
+        assert setup.search_requests == []
         case = await stream(
             setup.client,
             "search_execution",
@@ -795,7 +822,13 @@ async def generate_contract(opened):
             {"action": "execute", **await identity(setup.client, planning["terminal"])},
         )
         streams.append(case)
-        setup.searcher.search.assert_awaited_once_with("  public evidence 🌱  ", 2)
+        (request,) = setup.search_requests
+        assert request.method == "POST" and str(request.url) == "https://search.example/search"
+        assert parse_qs(request.content.decode()) == {
+            "q": ["  public evidence 🌱  "],
+            "format": ["json"],
+            "pageno": ["1"],
+        }
         setup.owner.fetcher.fetch.assert_not_awaited()
         setup.files.read.assert_not_called()
         setup.synthesis_transport.send_once.assert_awaited_once()
@@ -812,7 +845,7 @@ async def generate_contract(opened):
         )
         assert response.status_code == 200
         case["results_page"] = response.json()
-        setup.searcher.search.assert_not_awaited()
+        assert setup.search_requests == []
         setup.synthesis_transport.send_once.assert_not_awaited()
 
     return {
@@ -940,6 +973,8 @@ def assert_representative(contract):
     searched = cases["search_execution"]
     assert searched["terminal_run"]["plan"] == search_plan
     assert search_plan["access_policy"]["tool_registry_version"] == "agent-tools-v4-exact"
+    assert search_plan["access_policy"]["search_provider"] == "searxng-v1:https://search.example"
+    assert search_plan["access_policy"]["search_endpoint"] == "https://search.example"
     (step,) = search_plan["steps"]
     assert step["tool"] == "web_search"
     assert step["arguments"] == {"query": "  public evidence 🌱  ", "max_results": 2}
@@ -947,6 +982,7 @@ def assert_representative(contract):
     assert result["step_id"] == step["id"] and result["status"] == "completed"
     assert result["search"]["query"] == step["arguments"]["query"]
     assert result["search"]["max_results"] == 2 and len(result["search"]["results"]) == 2
+    assert result["search"]["truncated"] is result["search"]["incomplete"] is True
     frames = events(searched["sse"])
     types = [frame["data"]["type"] for frame in frames]
     assert types[:4] == ["run.approved", "run.executing", "tool.intent", "tool.result"]
@@ -961,6 +997,10 @@ def assert_representative(contract):
     assert frames[3]["data"]["result"] == result
     assert frames[-1]["data"]["answer"] == searched["terminal_run"]["answer"]
     assert searched["terminal_run"]["answer"] == (
+        "Coverage note: Only the first page of SearXNG results was retrieved; "
+        "search coverage is not exhaustive. "
+        "Some results from that page were omitted by the local result limit. "
+        "Some upstream search engines were unresponsive, or their status was not reported.\n\n"
         "Provenance note: Web search results are snippets provided by the search service; "
         "the search itself does not independently verify their contents, and the results "
         "do not establish that their source pages were fetched.\n\n"

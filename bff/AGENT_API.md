@@ -101,6 +101,10 @@ Generic no-assessor services bind `agent-tools-v4-exact`. Changed registry versi
 and enabled tools require fresh review/approval of old versioned plans; historical
 bytes and digests remain unchanged. In particular, `agent-tools-v3` and
 `agent-tools-v3-exact` plans need a fresh plan and approval under the current registry.
+Changing the configured search endpoint also requires a new plan and approval; old
+search history remains readable without rewriting historical plans, results or digests.
+Plans with missing or unknown search-provider policy remain viewable, but approval is
+blocked; obtain a new plan with known policy before execution.
 
 ## Recorded LLM requests, observations and attempts
 
@@ -333,6 +337,7 @@ protocol and per-request controls. They do not allocate cumulative work budgets.
 | `AgentService.file_timeout_seconds`          | 30 seconds               | Each adaptive chunk, legacy exact read, or incremental grep I/O unit; no scan deadline |
 | `AgentService.send_timeout_seconds`          | 30 seconds               | Each ASGI response send                                                                |
 | `WebFetcher(timeout=..., max_redirects=...)` | 30 seconds, 10 redirects | One fetch and its redirect chain; loop/parser/protocol guards also apply               |
+| SearXNG search deadline                      | 10 seconds               | One search request; not an overall run deadline                                        |
 
 The service timeout injections must be positive and finite. Waiting for the next
 SSE frame has no overall stream timer. Timeout/Stop cleanup retains ownership until
@@ -500,35 +505,46 @@ and opaque continuation items without replaying them. Final tool-free synthesis 
 not implement the broader function loop. File-scoped assessment is the limited
 model-driven execution path described above.
 
-## Tavily search
+## SearXNG search
 
-Default composition enables search when `TAVILY_API_KEY` is set; otherwise the
+Default composition enables search when `SEARXNG_URL` is set; otherwise the
 registry rejects search as an unsupported capability before approval. Injected services
-can provide a searcher independently. The dedicated HTTPX client uses the configured
-provider timeout, no ambient credentials, and no redirects or automatic retries.
-Planning performs no search. Execution sends only the approved step's exact query as
-search content, plus request parameters, to Tavily's Search API. Basic depth is fixed,
-automatic parameters, raw content and provider answer are disabled, and published dates
-are requested. Basic requests consume provider credits under Tavily's pricing.
+can provide a searcher independently. The dedicated HTTPX client has a 10-second
+per-request deadline, no ambient credentials, and no redirects or automatic retries.
+The URL is a trusted operator-configured base URL and may use HTTP on a private network;
+URL credentials, query and fragment are rejected. This trust boundary differs from
+public-only `web_fetch`. The instance must enable JSON format. Planning performs no search. Execution sends only the approved step's
+exact query as search content, plus `format=json` and `pageno=1`, in a form POST to
+the base URL's `/search` endpoint. Plan review shows the destination. The response
+query may be normalized by SearXNG; it need not exactly match the approved query sent
+and does not change that recorded query. The instance may share the query with configured
+upstream engines; those engines can fail or return no hits, leaving partial or empty results.
 
-Each request's `max_results` is `1..20`; there is no cumulative call or result quota.
-Each search returns one bounded result set; arbitrary result pagination is not implemented.
+Each request retains the first requested `max_results` (`1..20`) from page 1; there is no cumulative call or result quota.
+Each search returns one bounded first-page result set, which is always non-exhaustive;
+arbitrary result pagination is not implemented. `truncated` marks page hits limited
+by the requested maximum; `incomplete` marks unknown or incomplete upstream coverage.
+Omitted optional flags mean false for compatibility, not exhaustive search. If `unresponsive_engines` is absent, upstream engine
+coverage is unknown/incomplete rather than assumed complete. Even with no reported
+engine failures or truncation, page 1 is not exhaustive; an empty result does not
+establish that no relevant sources exist.
 The adapter requests identity encoding and rejects other content encodings. A response
 over 1 MiB (1,048,576 bytes) fails rather than returning truncated results; this is a
 per-response guard, not a cumulative quota.
-Successful optional `result.search` contains `{query,max_results,results}`, with hits
+Successful optional `result.search` includes `{query,max_results,results}`, with hits
 `{title,url,snippet,published_date}` (date may be null). These are untrusted
 provider-returned snippets, not full fetched pages. Search neither fetches returned
 links nor uploads files implicitly; a separate approved `web_fetch` step is needed
 for page text. Search failures are reported as `web_search_failed`. Scoped mocked
-verification and reviews passed; live provider compatibility remains unverified. See
+verification and independent reviews passed; no live verification was performed. See
 the [checklist](../AGENT_MODE_CHECKLIST.md) for the precise verification checkpoints.
+The HTTPX private `_transport_for_url` dependency is a maintainability risk when
+upgrading HTTPX.
 
-If a completed run has at least one search hit, the backend deterministically prepends
-to the answer: “Provenance note: Web search results are snippets provided by the search
-service; they are not evidence that their source pages were fetched.” This applies to
-both synthesized answers and injected-service completion receipts; an empty search
-result alone does not trigger the note.
+If a completed run has a search result, including an empty result, the backend
+deterministically prepends an answer note that the search covered only the first page
+and that search-service snippets are not evidence their source pages were fetched.
+This applies to both synthesized answers and injected-service completion receipts.
 
 ## Literal folder grep and retained evidence
 

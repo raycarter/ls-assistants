@@ -250,23 +250,34 @@ the prior inspector position.
 
 ### Web search
 
-The BFF enables Tavily Basic search when the optional `TAVILY_API_KEY` is configured locally;
-Basic requests consume provider credits under Tavily's pricing. Review shows the exact
-query and `max_results` (`1..20` per request), covered by the single plan approval.
+The BFF enables search when the optional trusted operator-configured `SEARXNG_URL` base URL
+is configured; private HTTP is allowed, URL credentials/query/fragment are rejected, and
+the SearXNG instance must enable JSON format. Review shows the search
+destination, exact query and `max_results` (`1..20` per request), covered by the single plan approval.
 There is no cumulative search quota. After approval, only that query is sent as search
-content, with request parameters; files are not implicitly uploaded. Result cards show
+content, with `format=json` and `pageno=1`, in a form POST to `/search` under a 10-second
+per-request deadline; files are not implicitly uploaded. SearXNG may normalize the query
+in its response without changing the approved and transmitted query. The instance may share queries with upstream engines. Result cards show
 provider-returned titles, URLs, snippets and optional dates as untrusted search results,
 not fetched pages. Links are not automatically fetched; actual page text requires a
-separate approved `web_fetch` step. Each search returns one bounded result set; arbitrary
-result pagination is not implemented. Scoped mocked verification and reviews passed;
-live provider compatibility remains unverified. See the [checklist](../AGENT_MODE_CHECKLIST.md).
+separate approved `web_fetch` step. The first requested maximum results from page 1 are
+retained; page 1 is always non-exhaustive and arbitrary result pagination is not implemented.
+`truncated` marks page hits limited by the requested maximum; `incomplete` marks unknown
+or incomplete upstream coverage. Omitted optional flags mean false for compatibility,
+not exhaustive coverage. Missing `unresponsive_engines` means upstream coverage is
+unknown/incomplete. Upstream failures can leave partial or empty results.
+Scoped mocked verification and independent reviews passed; no live verification was performed. See the
+[checklist](../AGENT_MODE_CHECKLIST.md).
 
 The BFF requests identity encoding and rejects other encodings; a response over 1 MiB
 fails rather than being truncated. This is a per-response guard, not a cumulative quota.
-When a completed run has search hits, the backend deterministically prepends an answer
-note explaining that search-service snippets do not establish that source pages were
-fetched. Old versioned `agent-tools-v3` and `agent-tools-v3-exact` plans need a fresh
-plan and approval under the current registry; historical plan bytes and digests remain intact.
+When a completed run has a search result, including an empty one, the backend deterministically
+prepends an answer note explaining that only the first results page was returned and that snippets
+do not establish that source pages were fetched. Old versioned `agent-tools-v3` and `agent-tools-v3-exact` plans need a fresh
+plan and approval under the current registry. Changing the search endpoint also requires
+a new plan and approval. Plans with missing or unknown search-provider policy remain viewable
+but cannot be approved; obtain a new plan with known policy. Old search history remains
+readable; historical plan bytes and digests remain intact.
 
 ### Literal folder grep
 
@@ -468,7 +479,7 @@ changes. The key shares Chat's injectable storage boundary for deterministic tes
   injected service with no planner retains `503 agent_not_configured`. Provider compatibility
   evidence is maintained in the root checklist.
 - The BFF supports approved `read_file`, `web_fetch` and `grep_in_folder` steps, and
-  `web_search` when Tavily is configured, through its production planner. No-tool steps remain unavailable. The full four-tool release,
+  `web_search` when SearXNG is configured, through its production planner. No-tool steps remain unavailable. The full four-tool release,
   autonomous model/tool loop, general model-driven step results, continuation replay and revision prior
   context remain deferred. Default final output is a recorded tool-free synthesis; only explicitly
   injected `AgentService` instances with `synthesizer=None` retain a deterministic receipt for fixtures.

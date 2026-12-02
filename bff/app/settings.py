@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from app.tools.web_search import _normalize_base_url
+
 BFF_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -22,7 +24,7 @@ class Settings(BaseSettings):
     azure_tenant_id: str | None = None
     azure_client_id: str | None = None
     azure_client_secret: SecretStr | None = None
-    tavily_api_key: SecretStr | None = None
+    searxng_url: str | None = None
     request_timeout_seconds: float = Field(default=120, gt=0, le=3600, allow_inf_nan=False)
     provider_timeout_seconds: float = Field(default=60, gt=0, le=3600, allow_inf_nan=False)
     title_timeout_seconds: float = Field(default=10, gt=0, le=3600, allow_inf_nan=False)
@@ -63,16 +65,30 @@ class Settings(BaseSettings):
             raise ValueError("AVAILABLE_MODELS must contain at least one deployment name")
         return models
 
-    @field_validator("default_model", "azure_tenant_id", "azure_client_id", mode="before")
+    @field_validator(
+        "default_model", "azure_tenant_id", "azure_client_id", "searxng_url", mode="before"
+    )
     @classmethod
     def trim_optional(cls, value: object) -> object:
         return (value.strip() or None) if isinstance(value, str) else value
 
-    @field_validator("azure_client_secret", "tavily_api_key", mode="before")
+    @field_validator("azure_client_secret", mode="before")
     @classmethod
     def empty_secret(cls, value: object) -> object:
         raw = value.get_secret_value() if isinstance(value, SecretStr) else value
         return None if isinstance(raw, str) and not raw.strip() else value
+
+    @field_validator("searxng_url")
+    @classmethod
+    def validate_search_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            return _normalize_base_url(value)
+        except ValueError:
+            raise ValueError(
+                "SEARXNG_URL must be an HTTP(S) base URL without credentials, query or fragment"
+            ) from None
 
     @model_validator(mode="after")
     def validate_configuration(self) -> Self:

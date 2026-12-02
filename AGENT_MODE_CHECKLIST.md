@@ -4,9 +4,11 @@ Design and research: [AGENT_MODE_TODO.md](AGENT_MODE_TODO.md).
 
 This is the only implementation progress/evidence ledger; use the plan for architecture, contracts, rationale, and references. Phases group capabilities, not a mandatory backend-first waterfall: follow task prerequisites and bring forward the minimum pieces for the early vertical slice below. Mark a task complete only after its implementation and associated verification pass. The mocked tool slice, incremental storage, quota-free/paged-view increments, recorded LLM foundation, production planning, final synthesis, approved filesystem wiring, adaptive file reads, and literal folder grep are implemented and mock-verified with passing full regression checks. The full Agent release and phase gates remain incomplete. Checked tasks have scoped evidence in the verification records, not an implied full release.
 
-**Current search increment:** Tavily Basic search is implemented and mock-verified; scoped security and UI reviews passed after fixes. `TAVILY_API_KEY` enables it; a Basic request consumes provider credits. Only the approved step's exact query is sent as search content, with `max_results` from 1 to 20 per request and no cumulative search quota. Results are snippets, not fetched pages; a separate approved `web_fetch` step is required. Live verification remains open.
+**Current search contract:** Optional `SEARXNG_URL` replaces Tavily and identifies the SearXNG base URL; private HTTP is allowed and the instance must enable JSON format. Review shows the search destination. After approval, form POST `/search` with the exact query, `format=json` and `pageno=1`, with a 10-second per-request deadline; keep the first requested `max_results` (`1..20`), with truncation/incomplete flags. The response query may be normalized. Page 1 is always non-exhaustive; missing `unresponsive_engines` leaves upstream coverage unknown/incomplete. No cumulative search quota or arbitrary pagination is implied. The instance may share queries with upstream engines, whose failures can yield partial or empty results. Snippets are not fetched pages; a separate approved `web_fetch` step is required. Old history remains readable; changing the endpoint requires a new plan and approval.
 
-Search requests identity encoding and fails non-identity or over-1-MiB responses rather than truncating them; the size limit is per response, not a cumulative quota. Completed answers with search hits receive a deterministic snippet-provenance note. Configuration is optional, and old versioned v3 registry plans need a fresh plan and approval. The scoped verification record below does not complete the broader release gates.
+The search URL is trusted operator configuration: private HTTP is allowed, but credentials, query and fragment are rejected. `truncated` indicates page hits limited by the requested maximum; `incomplete` indicates unknown or incomplete upstream coverage. Omitted optional flags mean false for compatibility, not exhaustive search. A plan with missing or unknown search-provider policy remains viewable but cannot be approved; obtain a new plan with known policy.
+
+Search requests identity encoding and fails non-identity or over-1-MiB responses rather than truncating them; the size limit is per response, not a cumulative quota. Completed answers with a search result, including an empty one, receive a deterministic first-page and snippet-provenance note. Old versioned v3 registry plans need a fresh plan and approval. The SearXNG scope is complete with supplied mocked verification and independent reviews below; no live verification has been performed. Dated records are historical evidence for their stated increments.
 
 **Firm constraint:** Borrow OpenCode's architectural/behavioral ideas only. Write the implementation independently; do not copy, translate, vendor, or adapt OpenCode implementation code or embed its runtime.
 
@@ -15,9 +17,9 @@ Search requests identity encoding and fails non-identity or over-1-MiB responses
 ## Phase 0 — Confirm decisions and establish the baseline
 
 - [x] **P0-01** Research the current application and OpenCode; save the design plan.
-- [ ] **P0-02 — Provider decision and setup:**
-  - [x] User selected **Tavily** as the first web-search provider on 2026-10-19.
-  - [ ] Configure credentials locally; real-provider verification by this assistant still requires separate authorization. No additional quota-policy decision is needed to implement the selected provider.
+- [ ] **P0-02 — Search service decision and setup:**
+  - [x] Historical decision: user selected **Tavily** as the first provider on 2026-10-19; SearXNG has since replaced it.
+  - [ ] Configure an optional SearXNG instance with JSON enabled for live use; live verification requires separate authorization. Scoped mocked verification is recorded below.
 - [x] **P0-03 — User decision:** Approved `/tmp/ls-assistants` as the sole filesystem-tool root for this implementation phase; retain mandatory exclusions. Default read wiring is recorded under P2-02.
 - [ ] **P0-04** Finalize schemas/transitions for one approval per plan, clarification replies/rejection, nonterminal cancelling, and renewed approval only when a new/revised executable plan is created.
 - [x] **P0-05 — User decision:** Approve each plan once; approve any new/revised plan again; impose no product-level quotas; use web search only if needed; record every LLM interaction with plan/step/timestamp/model/prompt/response in its session folder.
@@ -25,7 +27,7 @@ Search requests identity encoding and fails non-identity or over-1-MiB responses
 - [ ] **P0-07** Specify commit/creation-idempotency recovery, complete interaction-record fields, per-request failure handling, and provider/model constraints without cumulative run allowances; usage/cost reporting is informational.
 - [x] **P0-08** Migrate prototype plan/call/attempt/session/event/payload caps, fixed storage reservations, and overall planning/execution expiry out of the runtime; preserve existing journals and approval/idempotency guarantees during the change.
 
-**Gate:** Required decisions and contracts are explicit; the existing application passes its baseline checks. Provider credentials are not needed for mocked development.
+**Gate:** Required decisions and contracts are explicit; the existing application passes its baseline checks. A live search instance is not needed for mocked development.
 
 ## Early milestone — Validate a thin mocked vertical slice
 
@@ -64,8 +66,8 @@ Depends on Phase 1 schemas and recording primitives.
 - [x] **P2-03** Implement bounded text `read_file`: relative paths, numbered lines, pagination, safe errors, and truncation metadata.
 - [x] **P2-04** Implement incremental literal `grep_in_folder`: filtered traversal, optional file glob, relative path/line matches, and paged/continuable results rather than cumulative scan/match quotas. Final scoped reviews and full checks are recorded in the grep record.
 - [ ] **P2-05** Move blocking filesystem work off the event loop; add cooperative cancellation and retain ownership until workers settle.
-- [x] **P2-06 — Scoped Tavily search:** Implement task-dependent search with HTTPX, a single bounded result set, citations, and per-request timeouts; no mandatory search step, per-run call quota, extra query approval, silent fallback, or implicit page fetching.
-  - `max_results` bounds each response to `1..20` hits; arbitrary result pagination is not implemented. Scoped mocked checks and reviews are recorded below; live provider verification remains open.
+- [x] **P2-06 — Scoped SearXNG search:** Task-dependent search with the configured endpoint, a single bounded result set, citations and per-request timeouts; no mandatory search step, per-run call quota, extra query approval, silent fallback, or implicit page fetching. Scoped mocked verification and independent reviews are recorded below; live verification remains open.
+  - Scope includes first-page non-exhaustiveness, the `1..20` result bound, normalized response queries, missing `unresponsive_engines`, empty-result notes, destination review and the 10-second request deadline. Arbitrary result pagination is not implemented.
 - [ ] **P2-07** Add safe configuration examples in `bff/.env.example`; keep credentials out of UI, logs, and tool results.
 - [ ] **P2-08** Test path escapes, symlink races, secret exclusions through both tools, binary/special files, oversized data, cancellation, search failures, and missing configuration.
 - [x] **P2-09** Implement `web_fetch` using HTTPX public HTTP(S) GET and static HTML/main-text/plain-text extraction; return requested/final URL, title, status/content type, retrieval timestamp, and extracted content with continuation when needed. No browser/JavaScript execution or arbitrary file downloads.
@@ -439,3 +441,10 @@ Targeted revision refinements and a larger autonomous execution loop are not the
 - After that edit, supplied focused verification passed **95 backend tests** and **32 UI tests**. The full suites were not rerun after the message-only edit; do not interpret the earlier full-suite counts as later runs.
 - Independent security and UI reviews passed following fixes. This evidence covers the scoped search increment, not the broader release gates or live provider compatibility.
 - No live Tavily verification was performed. LIVE-01/LIVE-02 remain open; no live calls were made for this documentation update.
+
+## Verification record — scoped SearXNG search
+
+- Supplied final full regression results: **2,081 backend tests passed** and **894 UI tests passed across 25 files**. Ruff lint and format, lock validation, TypeScript checks and production build passed. The build retained the two existing nonfatal CSS warnings.
+- The full UI Prettier check **failed** on the unchanged committed `ui/src/app/app-streaming.spec.ts`; this is not a passing full UI formatting check. Independent reviews passed after fixes.
+- Search scope is complete under mocked verification. No live calls were made; live compatibility remains unverified and LIVE-01/LIVE-02 remain open. The work is uncommitted.
+- Maintainability risk: search HTTP handling depends on HTTPX's private `_transport_for_url` method; HTTPX upgrades may require adaptation and re-verification.

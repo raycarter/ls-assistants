@@ -4,6 +4,7 @@ import {
   object,
   onlyKeys,
   parseArtifactPage,
+  safeHttpUrl,
   text,
   validPlan as validLegacyPlan,
   validResult as validLegacyResult,
@@ -44,6 +45,8 @@ export interface SearchArguments {
 }
 export interface SearchMetadata extends SearchArguments {
   results: { title: string; url: string; snippet: string; published_date: string | null }[];
+  truncated?: boolean;
+  incomplete?: boolean;
 }
 export type AgentStep =
   | LegacyStep
@@ -63,6 +66,7 @@ export type AgentStep =
     };
 export interface AgentPlan extends Omit<LegacyPlan, 'steps'> {
   steps: AgentStep[];
+  access_policy?: Record<string, string>;
 }
 export interface StepResult extends LegacyResult {
   grep?: GrepMetadata | null;
@@ -96,9 +100,60 @@ function validGrepArguments(value: unknown): value is GrepArguments {
   );
 }
 
+/** Recorded SearXNG base URL syntax; network authorization remains with the BFF. */
+function validSearchEndpoint(value: unknown): value is string {
+  if (!safeHttpUrl(value) || /[?#]/.test(value)) return false;
+  const match = /^https?:\/\/([^/]+)(\/.*)?$/i.exec(value);
+  if (!match) return false;
+  const path = match[2] ?? '';
+  if (
+    path &&
+    (path.endsWith('/') ||
+      path
+        .slice(1)
+        .split('/')
+        .some((part) => !/^[A-Za-z0-9._~-]+$/.test(part) || part === '.' || part === '..'))
+  )
+    return false;
+  const authority = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::[0-9]+)?$/i.exec(match[1]);
+  if (!authority) return false;
+  const host = authority[1];
+  if (host.startsWith('[')) return true;
+  return host
+    .replace(/\.$/, '')
+    .split('.')
+    .every((label) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label));
+}
+
+function validAccessPolicy(value: unknown): value is Record<string, string> {
+  if (!object(value) || !Object.values(value).every(text)) return false;
+  const endpoint = value['search_endpoint'];
+  const provider = value['search_provider'];
+  return (
+    (endpoint === undefined && provider === undefined) ||
+    (validSearchEndpoint(endpoint) && provider === `searxng-v1:${endpoint}`)
+  );
+}
+
+/** Search approvals require the recorded provider, including when viewing old plans. */
+export function hasSearchProvenance(plan: AgentPlan): boolean {
+  const policy = plan.access_policy;
+  return (
+    !!policy &&
+    validAccessPolicy(policy) &&
+    validSearchEndpoint(policy['search_endpoint']) &&
+    policy['search_provider'] === `searxng-v1:${policy['search_endpoint']}`
+  );
+}
+
 /** Extend the shared plan envelope without changing the frozen v1 decoder. */
 export function validPlan(value: unknown): value is AgentPlan {
-  if (!object(value) || !Array.isArray(value['steps'])) return false;
+  if (
+    !object(value) ||
+    !Array.isArray(value['steps']) ||
+    (value['access_policy'] !== undefined && !validAccessPolicy(value['access_policy']))
+  )
+    return false;
   const steps = [];
   for (const step of value['steps']) {
     if (!object(step)) return false;
@@ -175,7 +230,9 @@ function validGrep(value: unknown, content: string): value is GrepMetadata {
 function validSearch(value: unknown): value is SearchMetadata {
   if (
     !object(value) ||
-    !onlyKeys(value, ['query', 'max_results', 'results']) ||
+    !onlyKeys(value, ['query', 'max_results', 'results', 'truncated', 'incomplete']) ||
+    !(value['truncated'] === undefined || typeof value['truncated'] === 'boolean') ||
+    !(value['incomplete'] === undefined || typeof value['incomplete'] === 'boolean') ||
     !validSearchArguments({ query: value['query'], max_results: value['max_results'] }) ||
     !Array.isArray(value['results']) ||
     value['results'].length > (value['max_results'] as number)

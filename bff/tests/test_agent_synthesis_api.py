@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from app.agent import SEARCH_PROVENANCE_NOTE
+from app.agent import SEARCH_FIRST_PAGE_NOTE, SEARCH_INCOMPLETE_NOTE, SEARCH_PROVENANCE_NOTE
 from app.llm_schemas import LLMRecord
 from app.tools import FetchDocument
 from tests import test_agent_responses_api as responses_api
@@ -53,7 +53,9 @@ def assert_retained(run, status):
     assert run["results"][0]["content"] == "Synthetic public evidence"
 
 
-@pytest.mark.parametrize("scenario", ["search", "search_and_fetch", "empty_search", "fetch"])
+@pytest.mark.parametrize(
+    "scenario", ["search", "search_and_fetch", "empty_search", "incomplete_empty", "fetch"]
+)
 async def test_search_provenance_note_is_deterministic_with_synthesis(wired, scenario):
     misleading = "I fetched and read every source page in full."
     proposed = json.loads(provider_body()["output"][1]["content"][0]["text"])
@@ -75,10 +77,20 @@ async def test_search_provenance_note_is_deterministic_with_synthesis(wired, sce
         "snippet": "Snippet",
         "published_date": None,
     }
-    search = AsyncMock(return_value=[] if scenario == "empty_search" else [hit])
+    search = AsyncMock(
+        return_value=(
+            [] if scenario in {"empty_search", "incomplete_empty"} else [hit],
+            False,
+            scenario == "incomplete_empty",
+        )
+    )
 
     async with wired.opened() as (client, owner, _):
-        owner.searcher = SimpleNamespace(search=search)
+        owner.searcher = SimpleNamespace(
+            base_url="https://search.example",
+            policy_identity="searxng-v1:https://search.example",
+            search=search,
+        )
         wired.handler = lambda request: httpx.Response(
             200, json=response if len(wired.calls) == 1 else answer_body(misleading)
         )
@@ -90,6 +102,11 @@ async def test_search_provenance_note_is_deterministic_with_synthesis(wired, sce
             if scenario in {"search", "search_and_fetch"}
             else misleading
         )
+        if scenario != "fetch":
+            coverage = SEARCH_FIRST_PAGE_NOTE
+            if scenario == "incomplete_empty":
+                coverage += " " + SEARCH_INCOMPLETE_NOTE
+            expected = coverage + "\n\n" + expected
         assert completed["status"] == "completed" and completed["answer"] == expected
         assert frames[-1]["answer"] == expected
         assert len(wired.calls) == 2

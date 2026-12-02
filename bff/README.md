@@ -6,7 +6,7 @@ Chat conversation state and calls the provider with `store=False`. The separate
 Agent API uses **production planning/revision and tool-free final synthesis over the recorded LLM boundary** with quota-free work and paginated
 public v2, described in [AGENT_API.md](AGENT_API.md): journal-backed sessions,
 provider-generated tool-free planning, exact-plan approval, file-scoped adaptive UTF-8 reads,
-public-page fetching, configured Tavily search, literal folder grep, durable character-paged evidence, final answers, progress, rejection,
+public-page fetching, configured SearXNG search, literal folder grep, durable character-paged evidence, final answers, progress, rejection,
 Stop and restart recovery. Default run/revise commands, per-chunk read assessments and final synthesis call the
 Responses provider through a shared controlled dedicated HTTPX client; no Agent SDK is used. An explicitly injected service with
 no planner still returns `503 agent_not_configured`. Provider/deployment
@@ -217,23 +217,39 @@ See [AGENT_API.md](AGENT_API.md) for exact metadata and artifact contracts.
 
 ### Agent web search
 
-Set `TAVILY_API_KEY` locally to enable Tavily Basic search; without it search is
-unavailable. This configuration is optional. Basic requests consume provider credits according to Tavily's pricing.
+Set optional `SEARXNG_URL` to a trusted operator-configured SearXNG base URL to enable
+search; without it search is unavailable. Private-network HTTP URLs are allowed; URL
+credentials, query and fragment are rejected. Enable JSON format in the instance.
+This trusted search endpoint is distinct from the public-only `web_fetch` boundary.
 After plan approval, only the exact approved query is sent as search content, with
-request parameters. `max_results` is `1..20` per request, not a cumulative quota.
-Each request returns one bounded result set; arbitrary result pagination is not implemented.
+request parameters in a form POST to `/search` with `format=json` and `pageno=1`;
+each search has a 10-second deadline. The response query may be normalized by SearXNG;
+this does not change the query approved and sent. Review shows the search destination.
+The first requested `max_results` (`1..20`) are retained, not a cumulative quota.
+Each request returns one bounded first-page result set, which is always non-exhaustive;
+arbitrary result pagination is not implemented.
+`truncated` marks page hits limited by the requested maximum; `incomplete` marks unknown
+or incomplete upstream coverage. Omitted optional flags mean false for compatibility,
+not exhaustive coverage. Upstream engine failures may yield
+partial or empty results. Missing `unresponsive_engines` means upstream coverage is
+unknown/incomplete, not that every engine responded. The instance may share the query with its upstream engines.
 Returned titles, URLs, snippets and optional dates are search evidence, not full page
 fetches. Search never implicitly fetches links or uploads files; page retrieval needs
-a separate approved `web_fetch` step. Scoped mocked verification and reviews passed;
-live provider compatibility remains unverified. See [AGENT_API.md](AGENT_API.md) and
+a separate approved `web_fetch` step. Scoped mocked verification and independent reviews
+passed; no live verification was performed. See [AGENT_API.md](AGENT_API.md) and
 the [checklist](../AGENT_MODE_CHECKLIST.md) for details.
 
 Search requests identity encoding and rejects other encodings. Responses over 1 MiB
 fail rather than being truncated; this is a per-response guard, not a cumulative quota.
-If a completed run has search hits, the backend deterministically prepends an answer
-note that search-service snippets do not establish that source pages were fetched.
+If a completed run has a search result, including an empty one, the backend deterministically
+prepends an answer note that search covers only the first page and that search-service
+snippets do not establish that source pages were fetched.
 Old `agent-tools-v3` and `agent-tools-v3-exact` versioned plans require a fresh plan
-and approval under the current registry; historical bytes and digests remain intact.
+and approval under the current registry. Changing the search endpoint also requires a
+new plan and approval. Plans with missing or unknown search-provider policy remain viewable
+but cannot be approved; obtain a new plan with known policy. Old search history remains
+readable; historical bytes and digests remain intact. Search's reliance on HTTPX's private
+`_transport_for_url` method is a maintainability risk for HTTPX upgrades.
 
 ## Setup
 
@@ -266,7 +282,7 @@ startup. `.env.example` contains placeholders only.
 | `AZURE_TENANT_ID`          | Unset                 | Service-principal tenant ID.                                                                                                                                               |
 | `AZURE_CLIENT_ID`          | Unset                 | Service-principal client ID.                                                                                                                                               |
 | `AZURE_CLIENT_SECRET`      | Unset                 | Service-principal secret, represented internally as `SecretStr`.                                                                                                           |
-| `TAVILY_API_KEY`           | Unset                 | Optional secret enabling Agent Tavily Basic search; search requests consume provider credits.                                                                              |
+| `SEARXNG_URL`              | Unset                 | Optional SearXNG base URL enabling Agent search; private HTTP is allowed. Enable JSON format on the instance.                                                              |
 | `REQUEST_TIMEOUT_SECONDS`  | `120`                 | One fixed deadline for title generation, token acquisition waits, opening attempts, retry delays, provider stream reads and ASGI response sends. Positive, at most `3600`. |
 | `PROVIDER_TIMEOUT_SECONDS` | `60`                  | OpenAI HTTP timeout per transport operation, including stream-read inactivity. Positive, at most `3600`; the whole-operation deadline still applies.                       |
 | `TITLE_TIMEOUT_SECONDS`    | `10`                  | Best-effort title call timeout, bounded by the remaining absolute request deadline. Positive, finite, at most `3600`. No title retries.                                    |

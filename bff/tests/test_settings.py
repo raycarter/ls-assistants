@@ -74,6 +74,40 @@ def test_invalid_endpoints(settings_factory, endpoint):
 
 
 @pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, None),
+        (" ", None),
+        (" https://SEARCH.example/ ", "https://search.example"),
+        ("http://localhost:8080/searx/", "http://localhost:8080/searx"),
+    ],
+)
+def test_search_url_normalization(settings_factory, value, expected):
+    assert settings_factory(searxng_url=value).searxng_url == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "ftp://example.org",
+        "https:///missing",
+        "https://user:secret@example.org",
+        "https://example.org/?key=secret",
+        "https://example.org/#secret",
+        "https://example.org?",
+        "https://example.org#",
+        "http://example.org:invalid",
+        "https://example.org/space path",
+        "https://example.org\\@evil.org",
+    ],
+)
+def test_invalid_search_urls_hide_input(settings_factory, value):
+    with pytest.raises(ValidationError) as failure:
+        settings_factory(searxng_url=value)
+    assert value not in str(failure.value)
+
+
+@pytest.mark.parametrize(
     "present",
     [combination for combination in product([False, True], repeat=3) if 0 < sum(combination) < 3],
 )

@@ -145,7 +145,6 @@ describe('Agent shell and mocked vertical slice', () => {
           command: { action: 'runs', content: body.content },
         };
         const review = fixtureRun();
-        review.plan!.search_policy = { kind: 'exact_queries', queries: [], enabled: false };
         stored = fixtureSession(2, [review]);
         storedRun = normalizeRun(review, 2);
         return sseResponse([
@@ -224,7 +223,6 @@ describe('Agent shell and mocked vertical slice', () => {
       'read_file',
       'model-a',
       'medium',
-      'exact_queries',
       FIXTURE_DIGEST,
       'Revision 1',
     ])

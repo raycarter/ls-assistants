@@ -59,7 +59,6 @@ export interface AgentPlan {
   reasoning_effort: ReasoningEffort;
   limits?: { max_steps: number; max_tool_calls: number; timeout_seconds: number };
   steps: AgentStep[];
-  search_policy?: unknown;
 }
 export interface ReadMetadata {
   chunks: number;

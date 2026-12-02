@@ -15,8 +15,10 @@
       can be permanently deleted. Permitted source text may contain sensitive content; this is not
       guaranteed secret-content scrubbing. Approved web_fetch requests contact the supplied URL and
       its redirects. Grep matches a literal pattern in the approved workspace folder; matching files
-      are not automatically opened. Search returns snippets; result pages are not automatically
-      fetched. Inspecting retained pages reads BFF storage without running tools again.
+      are not automatically opened. Approved web searches send the query to the configured SearXNG
+      service, which may query upstream search engines. Search returns snippets; result pages are
+      not automatically fetched. Inspecting retained pages reads BFF storage without running tools
+      again.
     </p>
   </aside>
   @if (state.globalError()) {
@@ -181,10 +183,6 @@
               </ul>
             }
             <p>Model: {{ plan.model }} · Thinking: {{ plan.reasoning_effort }}</p>
-            @if (plan.search_policy !== undefined) {
-              <h3>Effective search/query policy (as recorded)</h3>
-              <pre>{{ plan.search_policy | json }}</pre>
-            }
             <ol>
               @for (step of plan.steps; track step.id) {
                 <li>
@@ -211,6 +209,23 @@
                   } @else if (step.tool === 'web_search') {
                     <h3>Web search</h3>
                     <p>{{ step.title }} · {{ step.description }}</p>
+                    @if (hasSearchProvenance(plan)) {
+                      <section aria-label="Recorded search provenance">
+                        <p>
+                          Recorded search provider:
+                          <code>{{ plan.access_policy?.['search_provider'] }}</code>
+                        </p>
+                        <p>
+                          Recorded search endpoint:
+                          <code>{{ plan.access_policy?.['search_endpoint'] }}</code>
+                        </p>
+                      </section>
+                    } @else {
+                      <p role="note">
+                        Recorded search provenance is unavailable. This search plan cannot be
+                        approved for execution.
+                      </p>
+                    }
                     <p>
                       Query: <code>{{ step.arguments.query }}</code> · Maximum results:
                       {{ step.arguments.max_results }}
@@ -253,7 +268,7 @@
                 <button
                   type="button"
                   [disabled]="
-                    !state.canApprove(run) ||
+                    !state.canExecute(run) ||
                     state.busy().has(session.id) ||
                     state.archivePending().has(session.id)
                   "
@@ -355,6 +370,21 @@
                 <p role="note">
                   Untrusted search snippets · these are search results, not fetched pages.
                 </p>
+                <p role="note">
+                  Current SearXNG searches request only the first page. A result list does not
+                  establish completeness.
+                </p>
+                @if (search.truncated) {
+                  <p role="note">
+                    Warning: The SearXNG first-page results were truncated to the approved maximum.
+                  </p>
+                }
+                @if (search.incomplete) {
+                  <p role="note">
+                    Warning: Search results may be incomplete: upstream search engines may have been
+                    unresponsive or their status was unavailable.
+                  </p>
+                }
                 @if (!search.results.length) {
                   <p>No search results.</p>
                 }

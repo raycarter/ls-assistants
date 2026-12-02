@@ -10,6 +10,7 @@ import {
 } from './agent-api.testing';
 import { AgentEventDecoder, type AgentStreamRequest } from './agent-api';
 import { validPlan as validV1Plan } from './agent-legacy.models';
+import { hasSearchProvenance } from './agent-tool.models';
 import {
   parseAgentEvent,
   parseAgentRun,
@@ -65,6 +66,55 @@ function run(value = result(), approved = plan()) {
 }
 
 describe('v2 web search contract', () => {
+  it.each(['https://search.example', 'http://localhost:8080/searx', 'http://[::1]:8080'])(
+    'validates recorded SearXNG policy %s',
+    (endpoint) => {
+      const p = plan();
+      p.access_policy = {
+        enabled_tools: 'read_file,web_search',
+        search_endpoint: endpoint,
+        search_provider: `searxng-v1:${endpoint}`,
+      };
+      expect(validPlan(p)).toBe(true);
+      expect(hasSearchProvenance(p)).toBe(true);
+    },
+  );
+  it.each([
+    'javascript:alert(1)',
+    'https://user:secret@search.example',
+    'https://search.example?key=secret',
+    'https://search.example/#fragment',
+    'https://search.example/%2e%2e',
+    'https://search.example/../admin',
+    'https://search.example/<script>',
+    'https://search.example\\@evil.example',
+    'https://search.example:0',
+  ])('rejects unsafe recorded endpoints %s', (endpoint) => {
+    const p = plan();
+    p.access_policy = { search_endpoint: endpoint, search_provider: `searxng-v1:${endpoint}` };
+    expect(validPlan(p)).toBe(false);
+    expect(hasSearchProvenance(p)).toBe(false);
+  });
+  it('accepts historical missing provenance but rejects malformed or inconsistent policies', () => {
+    const p = plan();
+    expect(validPlan(p)).toBe(true);
+    expect(hasSearchProvenance(p)).toBe(false);
+    p.access_policy = { enabled_tools: 'web_search' };
+    expect(validPlan(p)).toBe(true);
+    expect(hasSearchProvenance(p)).toBe(false);
+    for (const policy of [
+      { search_endpoint: 'https://search.example' },
+      { search_provider: 'searxng-v1:https://search.example' },
+      {
+        search_endpoint: 'https://search.example',
+        search_provider: 'searxng-v1:https://other.example',
+      },
+      { search_endpoint: 'https://search.example', search_provider: '<script>bad()</script>' },
+      { enabled_tools: null },
+      null,
+    ])
+      expect(validPlan({ ...p, access_policy: policy })).toBe(false);
+  });
   it('preserves exact arguments and results across run and result windows, without changing v1', () => {
     expect(validPlan(plan())).toBe(true);
     expect(validV1Plan(plan())).toBe(false);
@@ -95,6 +145,32 @@ describe('v2 web search contract', () => {
     ).toBe(true);
   });
   it.each([
+    {},
+    { truncated: false, incomplete: false },
+    { truncated: true },
+    { incomplete: true },
+    { truncated: true, incomplete: true },
+  ])('accepts and preserves optional search flags %j', (flags) => {
+    const r = result();
+    Object.assign(r.search!, flags);
+    expect(run(r).results).toEqual([r]);
+    expect(
+      parseResultsPage(
+        {
+          projection_version: 2,
+          session_id: 's',
+          run_id: 'r',
+          at_sequence: 4,
+          total: 1,
+          completed_steps: 1,
+          results: [r],
+          next_before: null,
+        },
+        plan(),
+      ).results,
+    ).toEqual([r]);
+  });
+  it.each([
     { query: '' },
     { query: ' \t\n ' },
     { query: null },
@@ -122,6 +198,10 @@ describe('v2 web search contract', () => {
     { extra: 1 },
     { query: undefined },
     { max_results: undefined },
+    { truncated: null },
+    { truncated: 'true' },
+    { incomplete: 1 },
+    { incomplete: null },
   ])('rejects invalid or uncorrelated metadata %j', (change) => {
     const r = result();
     Object.assign(r.search!, change);

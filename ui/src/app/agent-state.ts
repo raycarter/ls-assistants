@@ -1,6 +1,7 @@
 import { computed, DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
 import { AgentApi, AgentEventDecoder, type AgentStreamRequest } from './agent-api';
 import { reduceRunView } from './agent-event-state';
+import { hasSearchProvenance } from './agent-tool.models';
 import {
   AgentApiError,
   invalidAgent,
@@ -734,8 +735,15 @@ export class AgentState {
     );
   }
   approve(run: AgentRun): void {
-    if (!this.canApprove(run) || !run.plan) return;
+    if (!this.canExecute(run) || !run.plan) return;
     this.start({ action: 'execute', run_id: run.id, ...planIdentity(run.plan) });
+  }
+  canExecute(run: AgentRun): boolean {
+    return (
+      this.canApprove(run) &&
+      !!run.plan &&
+      (!run.plan.steps.some((step) => step.tool === 'web_search') || hasSearchProvenance(run.plan))
+    );
   }
   revise(run: AgentRun, content: string): void {
     if (!this.canApprove(run) || !run.plan || !content.trim()) return;

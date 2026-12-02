@@ -267,6 +267,8 @@ class SearchHit(Strict):
 
 class SearchMetadata(SearchArguments):
     results: list[SearchHit]
+    truncated: bool = Field(default=False, exclude_if=lambda value: not value)
+    incomplete: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def bounded(self) -> Self:

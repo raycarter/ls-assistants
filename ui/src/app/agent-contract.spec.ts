@@ -18,6 +18,7 @@ import {
   planIdentity,
 } from './agent.models';
 import { FETCH } from './chat-api';
+import { hasSearchProvenance } from './agent-tool.models';
 import { SseDecoder } from './sse-decoder';
 
 interface RecordedRequest {
@@ -191,13 +192,19 @@ describe('backend-generated v2 Agent contract (static mocked FETCH)', () => {
   it('correlates generated search approval, evidence, synthesis and reloaded results', async () => {
     const planning = contract.streams.find((entry) => entry.name === 'search_planning')!;
     const entry = contract.streams.find((entry) => entry.name === 'search_execution')!;
-    const plan = planning.terminal_run.plan!;
+    const plan = parseAgentRun(planning.terminal_run).plan!;
     expect(entry.terminal_run.plan).toEqual(plan);
     expect(
-      (plan as unknown as { access_policy: Record<string, string> }).access_policy[
-        'tool_registry_version'
-      ],
-    ).toBe('agent-tools-v4-exact');
+      (plan as unknown as { access_policy: Record<string, string> }).access_policy,
+    ).toMatchObject({
+      tool_registry_version: 'agent-tools-v4-exact',
+      search_provider: 'searxng-v1:https://search.example',
+      search_endpoint: 'https://search.example',
+    });
+    expect(hasSearchProvenance(plan)).toBe(true);
+    const mismatched = structuredClone(planning.terminal_run);
+    mismatched.plan!.access_policy!['search_endpoint'] = 'https://other.example';
+    expect(() => parseAgentRun(mismatched)).toThrow();
     expect(plan.steps[0]).toMatchObject({
       tool: 'web_search',
       arguments: { query: '  public evidence 🌱  ', max_results: 2 },
@@ -210,6 +217,8 @@ describe('backend-generated v2 Agent contract (static mocked FETCH)', () => {
       search: {
         query: '  public evidence 🌱  ',
         max_results: 2,
+        truncated: true,
+        incomplete: true,
         results: [
           {
             title: 'Public source',
@@ -242,7 +251,11 @@ describe('backend-generated v2 Agent contract (static mocked FETCH)', () => {
     expect(events[3].result).toEqual(result);
     expect(events.at(-1)?.answer).toEqual(entry.terminal_run.answer);
     expect(entry.terminal_run.answer).toBe(
-      'Provenance note: Web search results are snippets provided by the search service; ' +
+      'Coverage note: Only the first page of SearXNG results was retrieved; ' +
+        'search coverage is not exhaustive. ' +
+        'Some results from that page were omitted by the local result limit. ' +
+        'Some upstream search engines were unresponsive, or their status was not reported.\n\n' +
+        'Provenance note: Web search results are snippets provided by the search service; ' +
         'the search itself does not independently verify their contents, and the results ' +
         'do not establish that their source pages were fetched.\n\n' +
         'The snippet reports public evidence [https://example.org/evidence].',
@@ -270,6 +283,11 @@ describe('backend-generated v2 Agent contract (static mocked FETCH)', () => {
     const bad = structuredClone(entry.results_page!);
     bad.results[0].search!.query = 'different';
     expect(() => parseResultsPage(bad, plan)).toThrow();
+    const badMetadata = structuredClone(entry.results_page!) as unknown as {
+      results: { search: { incomplete: unknown } }[];
+    };
+    badMetadata.results[0].search.incomplete = 'true';
+    expect(() => parseResultsPage(badMetadata, plan)).toThrow();
     fetchDouble.mockResolvedValueOnce(Response.json(entry.results_page));
     expect(
       await api.results(entry.baseline.id, entry.terminal_run.id, new AbortController().signal),

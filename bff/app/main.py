@@ -55,17 +55,15 @@ def create_app(
                 )
                 stack.push_async_callback(agent_client.aclose)
                 searcher = None
-                if configuration.tavily_api_key is not None:
-                    # Isolate credentials and cookies from the LLM provider client.
-                    from app.tools.web_search import TavilySearch
+                if configuration.searxng_url is not None:
+                    # Isolate search traffic and cookies from the LLM provider client.
+                    from app.tools.web_search import SearXNGSearch
 
                     search_client = create_http_client(
                         timeout=configuration.provider_timeout_seconds
                     )
                     stack.push_async_callback(search_client.aclose)
-                    searcher = TavilySearch(
-                        configuration.tavily_api_key.get_secret_value(), search_client
-                    )
+                    searcher = SearXNGSearch(configuration.searxng_url, search_client)
                 agent_service = AgentService(
                     files=build_file_policy(),
                     read_assessor=build_read_assessor(

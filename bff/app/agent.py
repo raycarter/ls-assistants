@@ -57,6 +57,31 @@ SEARCH_PROVENANCE_NOTE = (
     "the search itself does not independently verify their contents, and the results "
     "do not establish that their source pages were fetched."
 )
+SEARCH_FIRST_PAGE_NOTE = (
+    "Coverage note: Only the first page of SearXNG results was retrieved; "
+    "search coverage is not exhaustive."
+)
+SEARCH_TRUNCATED_NOTE = "Some results from that page were omitted by the local result limit."
+SEARCH_INCOMPLETE_NOTE = (
+    "Some upstream search engines were unresponsive, or their status was not reported."
+)
+
+
+def search_coverage_note(policy: dict[str, str], results: list[StepResult]) -> str | None:
+    """Describe only coverage supported by the provider identity and recorded results."""
+    if not policy.get("search_provider", "").startswith("searxng-v1:"):
+        return None
+    searches = [
+        result.search for result in results if result.status == "completed" and result.search
+    ]
+    if not searches:
+        return None
+    notes = [SEARCH_FIRST_PAGE_NOTE]
+    if any(search.truncated for search in searches):
+        notes.append(SEARCH_TRUNCATED_NOTE)
+    if any(search.incomplete for search in searches):
+        notes.append(SEARCH_INCOMPLETE_NOTE)
+    return " ".join(notes)
 
 
 @dataclass(frozen=True)
@@ -733,11 +758,16 @@ class AgentService:
                     call.result().close()
         return document
 
-    async def search_result(self, op: Operation, arguments):
+    async def search_result(self, op: Operation, plan: AgentPlan, arguments):
         async def dispatch():
             self.check_stop(op)
             self.store._healthy()
-            return await self.searcher.search(arguments.query, arguments.max_results)
+            registry = self.registry
+            if not registry.matches(plan.access_policy, plan.steps):
+                raise AgentFault(
+                    "policy_changed", "The effective policy changed; create a new run."
+                )
+            return await registry.searcher.search(arguments.query, arguments.max_results)
 
         call = asyncio.create_task(dispatch())
         stop = asyncio.create_task(op.signal.wait())
@@ -746,13 +776,20 @@ class AgentService:
             if call not in done or op.stop.is_set():
                 self.check_stop(op)
             try:
+                results, truncated, incomplete = call.result()
                 metadata = SearchMetadata(
-                    query=arguments.query, max_results=arguments.max_results, results=call.result()
+                    query=arguments.query,
+                    max_results=arguments.max_results,
+                    results=results,
+                    truncated=truncated,
+                    incomplete=incomplete,
                 )
                 # Ensure evidence can be durably serialized before publishing it.
                 json.dumps(metadata.model_dump(), ensure_ascii=False, allow_nan=False).encode(
                     "utf-8"
                 )
+            except AgentFault:
+                raise
             except Exception:
                 raise AgentFault(
                     "web_search_failed", "The web search failed or returned invalid results."
@@ -924,7 +961,7 @@ class AgentService:
                 result, receipt = await self.fetch_result(op, step.arguments)
                 audit["artifact"] = receipt
             elif step.tool == "web_search":
-                result = await self.search_result(op, step.arguments)
+                result = await self.search_result(op, plan, step.arguments)
             elif step.tool == "grep_in_folder":
                 result, receipt = await self.grep_result(op, step.arguments)
                 audit["artifact"] = receipt
@@ -964,6 +1001,9 @@ class AgentService:
                 )
             if any(result.search is not None and result.search.results for result in run.results):
                 run.answer = SEARCH_PROVENANCE_NOTE + "\n\n" + run.answer
+            coverage = search_coverage_note(plan.access_policy, run.results)
+            if coverage:
+                run.answer = coverage + "\n\n" + run.answer
 
         await self.transition(op, "run.completed", finished)
 

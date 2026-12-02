@@ -2,6 +2,7 @@ import { computed, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fixtureData from './agent-contract-v1.fixture.json';
+import contract from './agent-contract.fixture.json';
 import { AgentApi } from './agent-api';
 import { AgentState } from './agent-state';
 import { AgentWorkspace } from './agent-workspace';
@@ -56,6 +57,7 @@ class WorkspaceState {
   readonly loadResults = vi.fn();
   readonly windowKind = vi.fn(() => 'recent');
   readonly canApprove = vi.fn(() => true);
+  readonly canExecute = vi.fn(() => true);
   readonly stopping = signal(new Set<string>());
   readonly archivePending = signal(new Set<string>());
   readonly busy = signal(new Set<string>());
@@ -167,6 +169,10 @@ describe('safe fetched evidence workspace', () => {
   it('reviews and renders untrusted search snippets with safe links only and no automatic fetch', async () => {
     const session = fetchedSession();
     const run = session.runs[0];
+    run.plan!.access_policy = {
+      search_endpoint: 'https://search.example/searx',
+      search_provider: 'searxng-v1:https://search.example/searx',
+    };
     run.plan!.steps[0] = {
       id: run.results[0].step_id,
       title: '<img src=x>',
@@ -199,11 +205,18 @@ describe('safe fetched evidence workspace', () => {
     parseAgentRun(run);
     await render(session);
     const plan = root().querySelector('[aria-label="Reviewed plan"]')!;
+    const provenance = plan.querySelector('[aria-label="Recorded search provenance"]')!;
+    expect(provenance.textContent).toContain('https://search.example/searx');
+    expect(provenance.textContent).toContain('searxng-v1:https://search.example/searx');
+    expect(provenance.querySelector('a')).toBeNull();
     expect(
       JSON.parse(plan.querySelector('[aria-label="Exact tool arguments"] pre')!.textContent!),
     ).toEqual(run.plan!.steps[0].arguments);
     const card = root().querySelector('[aria-label="Web search results"]')!;
     expect(card.textContent).toContain('search results, not fetched pages');
+    expect(card.textContent).toContain('request only the first page');
+    expect(root().textContent).toContain('send the query to the configured SearXNG');
+    expect(card.textContent).not.toContain('Warning:');
     expect(card.textContent).toContain('<img src=x onerror=bad()> **text**');
     expect(card.textContent).toContain('javascript:alert(1)');
     expect(card.querySelectorAll('a')).toHaveLength(1);
@@ -212,6 +225,82 @@ describe('safe fetched evidence workspace', () => {
     expect(card.querySelector('script, img, svg, strong')).toBeNull();
     expect(plan.querySelector('img, svg')).toBeNull();
     expect(fetchDouble).toHaveBeenCalledOnce();
+    for (const [truncated, incomplete] of [
+      [true, false],
+      [false, true],
+      [true, true],
+      [false, false],
+    ]) {
+      state.sessions.update((sessions) =>
+        sessions.map((entry) => ({
+          ...entry,
+          runs: entry.runs.map((current) => ({
+            ...current,
+            results: current.results.map((result) => ({
+              ...result,
+              search: { ...result.search!, truncated, incomplete },
+            })),
+          })),
+        })),
+      );
+      await settle();
+      const text = root()
+        .querySelector('[aria-label="Web search results"]')!
+        .textContent!.replace(/\s+/g, ' ');
+      expect(text).toContain('request only the first page');
+      expect(text.includes('truncated to the approved maximum')).toBe(truncated);
+      expect(text.includes('incomplete: upstream search engines may have been unresponsive')).toBe(
+        incomplete,
+      );
+    }
+  });
+
+  it('shows recorded search provenance in mixed read/search review without exposing read hints', async () => {
+    const session = parseAgentSession(
+      structuredClone(fixtureData.streams.find((entry) => entry.name === 'execution')!.baseline),
+    );
+    const plan = session.runs[0].plan!;
+    plan.steps[0].title = 'LEAK read hint';
+    plan.steps[0].description = 'LEAK read scope';
+    plan.access_policy = parseAgentRun(
+      contract.streams.find((entry) => entry.name === 'search_planning')!.terminal_run,
+    ).plan!.access_policy;
+    plan.steps.push({
+      id: 'search',
+      tool: 'web_search',
+      title: 'Find',
+      description: 'Search',
+      arguments: { query: 'exact query', max_results: 3 },
+    });
+    await render(session);
+    const reviewed = root().querySelector('[aria-label="Reviewed plan"]')!;
+    expect(reviewed.textContent).not.toContain('LEAK');
+    expect(reviewed.textContent).toContain('Read file · public.txt');
+    expect(reviewed.textContent).toContain('exact query');
+    const provenance = reviewed.querySelector('[aria-label="Recorded search provenance"]')!;
+    expect(provenance.textContent).toContain('searxng-v1:https://search.example');
+    expect(provenance.textContent).toContain('Recorded search endpoint');
+    expect(provenance.querySelector('a')).toBeNull();
+  });
+
+  it('shows missing historical search provenance and disables execution approval', async () => {
+    const session = parseAgentSession(
+      structuredClone(fixtureData.streams.find((entry) => entry.name === 'execution')!.baseline),
+    );
+    const plan = session.runs[0].plan!;
+    plan.steps.push({
+      id: 'search',
+      tool: 'web_search',
+      title: 'Find',
+      description: 'Search',
+      arguments: { query: 'exact query', max_results: 3 },
+    });
+    state.canExecute.mockReturnValue(false);
+    await render(session);
+    const reviewed = root().querySelector('[aria-label="Reviewed plan"]')!;
+    expect(reviewed.textContent).toContain('Recorded search provenance is unavailable');
+    expect(reviewed.querySelector('[aria-label="Recorded search provenance"]')).toBeNull();
+    expect(button('Approve and run').disabled).toBe(true);
   });
 
   it('reviews literal grep scope and initial evidence arguments, rendering JSONL as text', async () => {

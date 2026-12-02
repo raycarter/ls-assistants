@@ -386,6 +386,38 @@ describe('v2 AgentState paged ownership and recovery', () => {
       digest: fixturePlan().digest,
     });
   });
+  it.each([false, true])(
+    'blocks search execution without recorded provenance (mixed=%s)',
+    async (mixed) => {
+      const run = fixtureRun();
+      const search = {
+        id: 'search',
+        tool: 'web_search' as const,
+        title: 'Search',
+        description: '',
+        arguments: { query: 'exact', max_results: 2 },
+      };
+      run.plan!.steps = mixed ? [...run.plan!.steps, search] : [search];
+      await load(run);
+      const active = state.activeRun()!;
+      expect(state.canApprove(active)).toBe(true);
+      expect(state.canExecute(active)).toBe(false);
+      state.approve(active);
+      expect(api.calls).toHaveLength(0);
+      active.plan!.access_policy = {
+        search_endpoint: 'https://search.example',
+        search_provider: 'searxng-v1:https://search.example',
+      };
+      expect(state.canExecute(active)).toBe(true);
+      state.approve(active);
+      expect(api.calls).toHaveLength(1);
+      expect(api.calls[0].request.command).toMatchObject({
+        action: 'execute',
+        plan_id: active.plan!.id,
+        digest: active.plan!.digest,
+      });
+    },
+  );
   it.each(['revision', 'digest', 'model', 'effort'] as const)(
     'rejects a full body with mismatching %s',
     async (field) => {

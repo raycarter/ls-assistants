@@ -3,6 +3,7 @@ import { JsonPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AgentState } from './agent-state';
 import { AgentApi } from './agent-api';
+import { hasSearchProvenance } from './agent-tool.models';
 import {
   invalidAgent,
   safeHttpUrl,
@@ -33,6 +34,7 @@ export class AgentWorkspace {
   private readonly api = inject(AgentApi);
   readonly legacy = input<ChatSession | null>(null);
   readonly safeHttpUrl = safeHttpUrl;
+  readonly hasSearchProvenance = hasSearchProvenance;
   readonly evidence = signal<ReadonlyMap<string, EvidenceView>>(new Map());
   private readonly reads = new Map<string, AbortController>();
   private destroyed = false;

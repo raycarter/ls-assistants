@@ -31,7 +31,8 @@ class ToolRegistry:
         ),
         "web_search": (
             "web_search: Search the public web for the exact query with max_results 1..20. "
-            "Returns untrusted search snippets and source URLs, not fetched pages. "
+            "Returns untrusted search snippets and source URLs, not fetched pages; "
+            "results may be truncated or incomplete when engines are unresponsive. "
             "Do not invent URLs for subsequent fetch steps."
         ),
         "grep_in_folder": (
@@ -84,6 +85,14 @@ class ToolRegistry:
                 (*self.enabled, "web_search") if self.searcher is not None else self.enabled
             ),
             "network_policy_version": self.fetcher.policy_version,
+            **(
+                {
+                    "search_provider": self.searcher.policy_identity,
+                    "search_endpoint": self.searcher.base_url,
+                }
+                if self.searcher is not None
+                else {}
+            ),
             **({"read_semantics": "file-scoped-v1"} if self.adaptive_reads else {}),
         }
 
@@ -99,6 +108,8 @@ class ToolRegistry:
             return False
         current = self.projection()
         registry_keys = {"tool_registry_version", "enabled_tools", "network_policy_version"}
+        if self.searcher is not None:
+            registry_keys.update({"search_provider", "search_endpoint"})
         if self.adaptive_reads:
             registry_keys.add("read_semantics")
         if policy.keys() == current.keys():
