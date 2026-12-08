@@ -915,6 +915,12 @@ null run/operation envelope and invalidation flag. The frozen
 not the normal backend API. Regeneration instructions for the current fixture are in
 `tests/test_agent_contract.py`; format the generated fixture with the workspace
 Prettier from `ui/` afterward. Semantic fixture comparison ignores JSON whitespace.
+Live end-to-end coverage lives in `tests/test_agent_e2e.py` and exercises the real
+`create_app` composition with a real provider, SearXNG and public-web fetch for four
+simple use cases (read, grep, search, fetch). The `e2e` marker is deselected by default
+through `addopts = "-m 'not e2e'"`; select it explicitly with `uv run pytest -m e2e`.
+Tests skip when live settings or credentials are unavailable and relocate only the
+approved workspace and session roots into temporary directories.
 Storage tests additionally cover literal legacy/mixed journals, payload references,
 exact historical replay, Unicode byte compatibility, failure/publication ordering,
 root replacement, corruption, lock-free Stop, and paused-iterator shutdown. Step 2

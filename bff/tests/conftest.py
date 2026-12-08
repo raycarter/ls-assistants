@@ -8,12 +8,15 @@ import pytest
 from azure.identity.aio import AzureCliCredential, ClientSecretCredential
 
 from app.main import create_app
-from app.schemas import ChatRequest
+from app.schemas import ChatMessage, ChatRequest
 from app.settings import Settings
 
 
 @pytest.fixture(autouse=True)
-def isolated_environment(monkeypatch):
+def isolated_environment(request, monkeypatch):
+    if request.node.get_closest_marker("e2e") is not None:
+        # Live E2E tests need real credentials, sockets, DNS and subprocesses.
+        return
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
         monkeypatch.delenv(name, raising=False)
@@ -38,8 +41,10 @@ def isolated_environment(monkeypatch):
 @pytest.fixture
 def settings_factory():
     def factory(**overrides):
+        # _env_file disables BaseSettings' dotenv source so a developer's real
+        # .env cannot leak into tests. Pylance does not model that init kwarg.
         return Settings(
-            _env_file=None,
+            _env_file=None, # pyright: ignore[reportCallIssue]
             **{
                 "azure_openai_endpoint": "https://example.openai.azure.com",
                 "available_models": "deployment-a,deployment-b",
@@ -60,9 +65,9 @@ def chat_request():
         reasoning_effort="xhigh",
         system_prompt="Be concise.",
         messages=[
-            {"role": "user", "content": "Earlier question"},
-            {"role": "assistant", "content": "Earlier answer"},
-            {"role": "user", "content": "New question"},
+            ChatMessage(role="user", content="Earlier question"),
+            ChatMessage(role="assistant", content="Earlier answer"),
+            ChatMessage(role="user", content="New question"),
         ],
     )
 
