@@ -173,3 +173,10 @@ class Settings(BaseSettings):
         if self.azure_openai_endpoint is None:
             raise ValueError("AZURE_OPENAI_ENDPOINT is not configured")
         return f"{self.azure_openai_endpoint}/openai/v1/"
+
+
+def load_settings() -> Settings:
+    """Load configuration from environment variables and the optional .env file."""
+    # Pylance uses Pydantic's generated __init__, which does not know that
+    # BaseSettings fills required fields from env/dotenv during validation.
+    return Settings()  # pyright: ignore[reportCallIssue]

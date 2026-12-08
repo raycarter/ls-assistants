@@ -27,7 +27,7 @@ from app.agent_files import FilePolicy
 from app.auth import TOKEN_SCOPE, create_credential
 from app.main import create_app
 from app.sessions import SessionStore
-from app.settings import Settings
+from app.settings import Settings, load_settings
 
 pytestmark = pytest.mark.e2e
 
@@ -113,7 +113,7 @@ def assert_answer(run: dict) -> None:
 @pytest.fixture(scope="session")
 def live_settings() -> Settings:
     try:
-        return Settings()
+        return load_settings()
     except ValidationError as exc:
         pytest.skip(f"Live provider settings are unavailable: {exc}")
 

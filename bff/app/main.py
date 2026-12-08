@@ -19,7 +19,7 @@ from app.agent_workspace import build_file_policy
 from app.auth import create_bearer_provider, create_credential
 from app.responses import ChatService
 from app.routes import router
-from app.settings import Settings
+from app.settings import Settings, load_settings
 
 
 def create_app(
@@ -32,7 +32,7 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        configuration = settings if settings is not None else Settings()
+        configuration = settings if settings is not None else load_settings()
         stack = AsyncExitStack()
         try:
             credential = credential_factory(configuration)
